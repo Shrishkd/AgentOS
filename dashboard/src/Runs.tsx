@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Search } from "lucide-react";
+import { CircleAlert, CircleCheck, Clock3, Search, ShieldAlert } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   canWrite,
@@ -14,6 +14,7 @@ import {
   type Session,
   type Usage,
 } from "./api";
+import { explainFailure } from "./guides";
 import { Heading, Json, More, Panel, ResultState, RunTable, Status, Table, useAction } from "./ui";
 
 export function Runs({ session: s }: { session: Session }) {
@@ -326,11 +327,68 @@ function Calls({ s, path }: { s: Session; path: string }) {
   );
 }
 
+function Outcome({ run, waited }: { run: Run; waited: number }) {
+  const output = run.output as { answer?: unknown } | null;
+  if (run.status === "SUCCEEDED")
+    return (
+      <section className="outcome good" aria-label="Run outcome">
+        <CircleCheck size={22} />
+        <div>
+          <strong>Answer</strong>
+          {output && typeof output.answer === "string" ? (
+            <p className="preserve">{output.answer}</p>
+          ) : (
+            <Json value={run.output} />
+          )}
+        </div>
+      </section>
+    );
+  if (["FAILED", "TIMED_OUT"].includes(run.status)) {
+    const code = run.failure_reason ?? (run.status === "TIMED_OUT" ? "deadline_elapsed" : null);
+    return (
+      <section className="outcome bad" aria-label="Run outcome">
+        <CircleAlert size={22} />
+        <div>
+          <strong>{run.status === "TIMED_OUT" ? "Timed out" : "Failed"}</strong>
+          {code && <code>{code}</code>}
+          <p>{explainFailure(code) ?? "Inspect the steps and attempts below for details."}</p>
+        </div>
+      </section>
+    );
+  }
+  if (run.status === "WAITING_FOR_APPROVAL")
+    return (
+      <section className="outcome wait" aria-label="Run outcome">
+        <ShieldAlert size={22} />
+        <div>
+          <strong>Waiting for approval</strong>
+          <p>
+            A protected tool call needs a reviewer. <a href="/approvals">Open the approval inbox</a>.
+          </p>
+        </div>
+      </section>
+    );
+  if (run.status === "QUEUED" && waited > 15)
+    return (
+      <section className="outcome wait" aria-label="Run outcome">
+        <Clock3 size={22} />
+        <div>
+          <strong>Still queued after {Math.round(waited)} seconds</strong>
+          <p>
+            Check that a healthy worker serves this version&apos;s model and that the tenant has a free slot.{" "}
+            <a href="/workers">Inspect workers</a>.
+          </p>
+        </div>
+      </section>
+    );
+  return null;
+}
+
 export function RunDetail({ session: s, id }: { session: Session; id: string }) {
   const path = "/runs/" + id,
     q = useResource<Run>(s, path, 3000),
     diag = useResource<Diag>(s, path + "/diagnostics", 3000),
-    u = useResource<Usage>(s, "/usage?run_id=" + id);
+    u = useResource<Usage>(s, "/usage?run_id=" + id, 3000);
   const [tab, setTab] = useState("Timeline"),
     action = useAction(),
     r = q.data,
@@ -343,6 +401,7 @@ export function RunDetail({ session: s, id }: { session: Session; id: string }) 
       <Heading title="Run details">{r && <Status value={r.status} />}</Heading>
       <p className="context-line mono">{id}</p>
       <ResultState query={q} />
+      {r && <Outcome run={r} waited={d ? Number(d.duration_seconds) : 0} />}
       {r && (
         <>
           <Panel title="Execution">
@@ -391,7 +450,9 @@ export function RunDetail({ session: s, id }: { session: Session; id: string }) 
               {r.failure_reason && (
                 <>
                   <dt>Failure reason</dt>
-                  <dd>{r.failure_reason}</dd>
+                  <dd>
+                    <code>{r.failure_reason}</code>
+                  </dd>
                 </>
               )}
             </dl>
