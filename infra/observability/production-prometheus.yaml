@@ -11,3 +11,9 @@ scrape_configs:
   - job_name: agentos
     static_configs:
       - targets: ["api:8000"]
+  # Every worker replica serves process-local admission counters. Compose DNS returns one address per replica.
+  - job_name: agentos-workers
+    dns_sd_configs:
+      - names: ["worker"]
+        type: A
+        port: 9464
