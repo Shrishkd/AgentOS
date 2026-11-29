@@ -18,7 +18,11 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await page.getByLabel("Name", { exact: true }).fill("Workspace smoke agent");
   await page.getByRole("button", { name: "Save agent" }).click();
   await expect(page.getByRole("heading", { name: "Workspace smoke agent" })).toBeVisible();
+  // A new agent opens its first version editor with a setup checklist.
+  await expect(page.getByRole("list", { name: "Setup progress" })).toContainText("Save a version");
+  await expect(page.getByRole("heading", { name: "New version" })).toBeVisible();
   await page.getByRole("button", { name: "New version" }).click();
+  await expect(page.getByRole("radio", { name: /Mock model/ })).toBeChecked();
   await page.getByLabel("Instructions").fill("Return the supplied input.");
   await page.getByRole("button", { name: "Save draft version" }).click();
   await page.getByRole("button", { name: "Publish version" }).click();
@@ -27,6 +31,7 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await page.getByRole("button", { name: "Submit run" }).click();
   await expect(page.getByRole("heading", { name: "Run details" })).toBeVisible();
   await expect(page.locator(".timeline")).toContainText("succeeded", { timeout: 40000 });
+  await expect(page.getByLabel("Run outcome")).toContainText("phase-eight");
   await page.getByRole("button", { name: "Steps & checkpoints" }).click();
   await expect(page.getByRole("cell", { name: "completed", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Calls & attempts" }).click();
@@ -44,11 +49,14 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
     expect(response.status()).toBe(200);
     return response.json();
   }
-  const [overview, analytics, invocations] = await Promise.all([
+  const [overview, analytics, invocations, models] = await Promise.all([
     read("/overview"),
     read("/analytics?days=7"),
     read("/runs/" + id + "/usage"),
+    read("/models"),
   ]);
+  expect(models.items).toContainEqual(expect.objectContaining({ provider: "mock", model: "deterministic" }));
+  expect(models.items.find((m: { provider: string }) => m.provider === "mock").workers).toBeGreaterThan(0);
   expect(overview).toMatchObject({ total: 1, succeeded: 1, failed: 0, queued: 0 });
   expect(analytics.models).toHaveLength(1);
   expect(analytics.models[0]).toMatchObject({
@@ -63,6 +71,11 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await page.getByLabel("Run ID or agent name").fill("Workspace smoke");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByRole("link", { name: id.slice(0, 8) })).toBeVisible();
+  await nav.getByRole("link", { name: "Tools", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Tool catalog" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "calculator" })).toBeVisible();
+  await expect(page.getByText("Only tenant administrators can install")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Install / })).toHaveCount(0);
   await nav.getByRole("link", { name: "Workers", exact: true }).click();
   await expect(page.getByRole("cell", { name: "healthy", exact: true })).toBeVisible();
   let release!: () => void;
@@ -112,4 +125,21 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await page.reload();
   await expect(page.getByLabel("Access token")).toBeEmpty();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
+test("keeps an opted-in session for the tab until disconnect", async ({ page }) => {
+  test.skip(!process.env.AGENTOS_DASHBOARD_TOKEN, "Requires the disposable dashboard tenant.");
+  await page.goto("/");
+  await page.getByLabel("Tenant ID").fill(process.env.AGENTOS_TEST_TENANT!);
+  await page.getByLabel("Access token").fill(process.env.AGENTOS_DASHBOARD_TOKEN!);
+  await page.getByLabel("Keep me connected in this browser tab").check();
+  await page.getByRole("button", { name: "Connect workspace" }).click();
+  await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+  await expect(page.getByLabel("Access token")).toHaveCount(0);
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await page.reload();
+  await expect(page.getByLabel("Access token")).toBeEmpty();
+  expect(await page.evaluate(() => sessionStorage.getItem("agentos-session"))).toBeNull();
 });
