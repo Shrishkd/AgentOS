@@ -54,11 +54,30 @@ export interface Usage {
   reserved: number;
   unpriced: number;
 }
+export interface ToolDefinition {
+  description: string;
+  risk: "low" | "high";
+  timeout_seconds?: number;
+  max_output_bytes?: number;
+  input_schema: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] };
+}
 export interface Tool {
   id: string;
   name: string;
   version: number;
   enabled: boolean;
+  definition?: ToolDefinition;
+}
+export interface CatalogTool extends ToolDefinition {
+  name: string;
+  version: number;
+  permission: string;
+}
+export interface ModelOption {
+  provider: "builtin" | "mock" | "openai-compatible";
+  model: string;
+  workers: number;
+  slots: number;
 }
 export const states = [
   "CREATED",
@@ -73,6 +92,19 @@ export const states = [
   "CANCELLED",
 ];
 export const canWrite = (s: Session) => ["developer", "admin"].includes(s.workspace.role);
+export const isAdmin = (s: Session) => s.workspace.role === "admin";
+export const TERMINAL = ["SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED"];
+
+/** Seconds until the bearer token's exp claim, or null when the token carries none. */
+export function tokenSecondsLeft(token: string, now = Date.now()): number | null {
+  try {
+    const part = token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
+    const exp = JSON.parse(atob(part.padEnd(part.length + ((4 - (part.length % 4)) % 4), "="))).exp;
+    return typeof exp === "number" ? Math.floor(exp - now / 1000) : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function request<T>(
   s: Pick<Session, "tenant" | "token">,
