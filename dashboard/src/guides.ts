@@ -1,0 +1,106 @@
+/** User-facing guidance: providers, example inputs and plain-language failure explanations. */
+
+export type Provider = "mock" | "builtin" | "openai-compatible";
+
+export const PROVIDERS: { id: Provider; title: string; detail: string; model: string }[] = [
+  {
+    id: "mock",
+    title: "Mock model",
+    detail: "Free and deterministic. Answers with the input, or calls a granted tool when the input asks for one.",
+    model: "deterministic",
+  },
+  {
+    id: "openai-compatible",
+    title: "Real model",
+    detail: "Ollama, OpenAI or another Chat Completions server. A worker must serve the exact model name.",
+    model: "",
+  },
+  {
+    id: "builtin",
+    title: "Built-in receipt",
+    detail: "No model or tools. Returns a SHA-256 receipt of the input to exercise queues and workers.",
+    model: "receipt",
+  },
+];
+
+/** Valid arguments for each deployed tool, used to build example run inputs. */
+export const TOOL_EXAMPLES: Record<string, Record<string, unknown>> = {
+  text_length: { text: "strawberry" },
+  calculator: { expression: "17 * (3 + 4)" },
+  inventory_lookup: { category: "hardware", limit: 3 },
+  web_search: { query: "Durable execution" },
+  http_get: { url: "https://www.rfc-editor.org/rfc/rfc2606.txt" },
+  save_report: { title: "Weekly update", sections: ["All scheduled jobs completed."] },
+};
+
+const MODEL_PROMPTS: Record<string, string> = {
+  text_length: "Use the text_length tool to count the characters in strawberry.",
+  calculator: "Use the calculator tool to compute 17 * (3 + 4).",
+  inventory_lookup: "Use the inventory_lookup tool to list three hardware items.",
+  web_search: "Use the web_search tool to find pages about durable execution.",
+  http_get: "Use the http_get tool to read https://www.rfc-editor.org/rfc/rfc2606.txt and summarize it.",
+  save_report: "Use the save_report tool to save a weekly update saying all scheduled jobs completed.",
+};
+
+export interface Example {
+  label: string;
+  input: Record<string, unknown>;
+}
+
+/** Inputs that exercise a version: one per granted tool, plus a plain request. */
+export function inputExamples(provider: string, tools: string[]): Example[] {
+  if (provider === "builtin") return [{ label: "Any JSON", input: { text: "hello" } }];
+  if (provider === "mock") {
+    const examples: Example[] = [{ label: "Echo the input", input: { text: "hello" } }];
+    for (const name of tools)
+      examples.push(
+        name === "text_length"
+          ? { label: "Count text", input: { count_text: "strawberry" } }
+          : { label: "Call " + name, input: { tool_call: { name, arguments: TOOL_EXAMPLES[name] ?? {} } } },
+      );
+    return examples;
+  }
+  return [
+    { label: "Ask a question", input: { request: "Explain what a checkpoint is in one sentence." } },
+    ...tools
+      .filter((name) => MODEL_PROMPTS[name])
+      .map((name) => ({ label: "Use " + name, input: { request: MODEL_PROMPTS[name] } })),
+  ];
+}
+
+const FAILURES: Record<string, string> = {
+  approval_rejected: "A reviewer rejected the protected tool call.",
+  approval_expired: "Nobody decided on the protected tool call before its approval window closed.",
+  approval_mismatch: "The approved action no longer matches what the agent tried to run.",
+  cost_budget_exhausted: "The version's cost limit would be exceeded. Raise the cost limit.",
+  deadline_elapsed: "The run reached its time limit. Raise the version's timeout.",
+  token_budget_exhausted: "The version's token limit was used up. Raise the token limit.",
+  step_limit_exceeded: "The agent needed more model and tool steps than the version allows. Raise the step limit.",
+  pricing_unavailable: "The version has a cost limit, but the worker has no token prices configured.",
+  provider_timeout: "The model did not answer in time. Raise AGENTOS_MODEL_TIMEOUT_SECONDS for slow local models.",
+  provider_unavailable: "The worker could not reach the model server. Check that it is running and reachable from Docker.",
+  provider_rate_limited: "The model server kept rate-limiting requests.",
+  provider_request_rejected: "The model server rejected the request. Check the model name and API key.",
+  provider_usage_missing: "The model server did not report token usage, which AgentOS requires.",
+  provider_usage_overrun:
+    "The model wrote more tokens than reserved. For Ollama, set AGENTOS_MODEL_TOKEN_PARAMETER=max_tokens.",
+  provider_response_too_large: "The model response exceeded 1 MiB.",
+  output_limit_exceeded: "The answer hit the output cap. Raise AGENTOS_MODEL_OUTPUT_CAP or ask for a shorter answer.",
+  invalid_model_response: "The model returned a malformed answer or tool call. Try a model with better tool support.",
+  model_refused: "The model refused the request.",
+  model_outcome_unknown: "A worker stopped after the model replied but before saving it. The call is kept as unknown.",
+  lease_attempts_exhausted: "Workers stopped during this run three times.",
+  tool_not_permitted: "The agent called a tool this version is not granted, or the tool is disabled.",
+  invalid_tool_arguments: "The agent called a tool with arguments that do not match its schema.",
+  invalid_expression: "The calculator could not evaluate the expression.",
+  tool_timeout: "The tool did not finish in time.",
+  tool_output_too_large: "The tool returned more data than its output limit.",
+  tool_destination_denied: "The tool refused a destination outside its allowed host.",
+  tool_http_unavailable: "The tool could not reach its web service.",
+  tool_storage_unavailable: "The tool's sample database is unavailable.",
+  inconsistent_step_history: "The saved step history is inconsistent, so the run stopped instead of guessing.",
+};
+
+export function explainFailure(code: string | null | undefined): string | null {
+  return code ? (FAILURES[code] ?? null) : null;
+}

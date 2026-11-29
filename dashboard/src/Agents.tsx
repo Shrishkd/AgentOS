@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Plus, Play } from "lucide-react";
+import { Check, CircleAlert, Play, Plus, ShieldAlert, Wrench } from "lucide-react";
 import {
   canWrite,
   navigate,
@@ -9,11 +9,13 @@ import {
   usePages,
   useResource,
   type Agent,
+  type ModelOption,
   type Run,
   type Session,
   type Tool,
   type Version,
 } from "./api";
+import { PROVIDERS, inputExamples, type Provider } from "./guides";
 import { Heading, More, Panel, ResultState, Status, Table, useAction } from "./ui";
 
 export function Agents({ session: s }: { session: Session }) {
@@ -28,9 +30,11 @@ export function Agents({ session: s }: { session: Session }) {
         method: "POST",
         body: JSON.stringify(Object.fromEntries(data)),
       });
-      navigate("/agents/" + agent.id);
+      // A new agent has no runnable configuration yet. Open its first version straight away.
+      navigate("/agents/" + agent.id + "?setup=1");
     });
   }
+  const agents = q.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <>
       <Heading title="Agents">
@@ -52,6 +56,7 @@ export function Agents({ session: s }: { session: Session }) {
               Description
               <textarea name="description" maxLength={4096} />
             </label>
+            <p className="hint">Next you choose its instructions, model, limits and tools in a version.</p>
             {action.error}
             <button className="primary" disabled={action.busy}>
               Save agent
@@ -64,13 +69,15 @@ export function Agents({ session: s }: { session: Session }) {
         {q.data && (
           <Table
             headers={["Agent", "Description", "Registered"]}
-            empty="No agents are registered in this workspace."
-            rows={q.data.pages
-              .flatMap((p) => p.items)
-              .map((a) => ({
-                key: a.id,
-                cells: [<a href={"/agents/" + a.id}>{a.name}</a>, a.description || "—", time(a.created_at)],
-              }))}
+            empty={
+              canWrite(s)
+                ? "No agents yet. Choose Create agent to register your first one."
+                : "No agents are registered in this workspace."
+            }
+            rows={agents.map((a) => ({
+              key: a.id,
+              cells: [<a href={"/agents/" + a.id}>{a.name}</a>, a.description || "—", time(a.created_at)],
+            }))}
           />
         )}
         <More query={q} />
@@ -79,17 +86,73 @@ export function Agents({ session: s }: { session: Session }) {
   );
 }
 
-function VersionForm({ session: s, path, done }: { session: Session; path: string; done: () => void }) {
+function useModels(s: Session) {
+  return useResource<{ items: ModelOption[] }>(s, "/models", 15000);
+}
+
+function Availability({ option, model }: { option?: ModelOption; model: string }) {
+  if (!model) return null;
+  if (option && option.workers > 0)
+    return (
+      <span className="availability ok">
+        <Check size={14} /> {option.workers} healthy {option.workers === 1 ? "worker" : "workers"} ·{" "}
+        {option.slots} slots
+      </span>
+    );
+  return (
+    <span className="availability warn">
+      <CircleAlert size={14} /> No healthy worker serves this model yet. Runs wait in the queue until a worker
+      starts with AGENTOS_REMOTE_MODEL={model}.
+    </span>
+  );
+}
+
+function ToolChoice({ tool }: { tool: Tool }) {
+  const d = tool.definition;
+  return (
+    <label className="tool-choice">
+      <input type="checkbox" name="tools" value={tool.id} />
+      <span>
+        <strong>
+          {tool.name} <small>v{tool.version}</small>
+          {d?.risk === "high" && (
+            <em className="badge warn" title="A reviewer must approve each call in the Approvals inbox">
+              <ShieldAlert size={12} /> Needs approval
+            </em>
+          )}
+        </strong>
+        {d?.description && <small>{d.description}</small>}
+      </span>
+    </label>
+  );
+}
+
+function VersionForm({
+  session: s,
+  path,
+  done,
+  cancel,
+}: {
+  session: Session;
+  path: string;
+  done: () => void;
+  cancel: () => void;
+}) {
   const tools = usePages<Tool>(s, "/tools"),
-    [provider, setProvider] = useState("mock"),
+    models = useModels(s),
+    [provider, setProvider] = useState<Provider>("mock"),
+    remote = models.data?.items.filter((m) => m.provider === "openai-compatible") ?? [],
+    [model, setModel] = useState(""),
     action = useAction();
+  const chosen = model || (provider === "openai-compatible" ? (remote[0]?.model ?? "") : "");
+  const enabled = tools.data?.pages.flatMap((p) => p.items).filter((t) => t.enabled) ?? [];
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const body = {
       instructions: f.get("instructions"),
       provider,
-      model: provider === "mock" ? "deterministic" : provider === "builtin" ? "receipt" : f.get("model"),
+      model: PROVIDERS.find((p) => p.id === provider)!.model || String(f.get("model")).trim(),
       limits: {
         max_steps: Number(f.get("steps")),
         max_tokens: Number(f.get("tokens")),
@@ -108,24 +171,55 @@ function VersionForm({ session: s, path, done }: { session: Session; path: strin
       <form className="editor" onSubmit={submit}>
         <label>
           Instructions
-          <textarea name="instructions" required maxLength={32000} />
+          <textarea
+            name="instructions"
+            required
+            maxLength={32000}
+            placeholder="You are a helpful assistant. Use the granted tools when they help, then answer concisely."
+          />
         </label>
-        <div className="form-grid">
-          <label>
-            Provider
-            <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-              <option value="mock">Mock (deterministic)</option>
-              <option value="builtin">Built-in receipt</option>
-              <option value="openai-compatible">OpenAI-compatible</option>
-            </select>
-          </label>
-          {provider === "openai-compatible" && (
-            <label>
-              Model name
-              <input name="model" required maxLength={128} />
-            </label>
-          )}
-        </div>
+        <fieldset className="choice-group">
+          <legend>Provider</legend>
+          <div className="provider-grid">
+            {PROVIDERS.map((p) => (
+              <label key={p.id} className={"provider-card" + (provider === p.id ? " chosen" : "")}>
+                <input
+                  type="radio"
+                  name="provider"
+                  value={p.id}
+                  checked={provider === p.id}
+                  onChange={() => setProvider(p.id)}
+                />
+                <strong>{p.title}</strong>
+                <small>{p.detail}</small>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {provider === "openai-compatible" && (
+          <div className="field">
+            <label htmlFor="model-name">Model name</label>
+            <input
+              id="model-name"
+              name="model"
+              required
+              maxLength={128}
+              list="served-models"
+              aria-describedby="model-availability"
+              value={chosen}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="llama3.2:3b"
+            />
+            <datalist id="served-models">
+              {remote.map((m) => (
+                <option key={m.model} value={m.model} />
+              ))}
+            </datalist>
+            <div id="model-availability" aria-live="polite">
+              <Availability option={remote.find((m) => m.model === chosen.trim())} model={chosen.trim()} />
+            </div>
+          </div>
+        )}
         <div className="form-grid">
           {[
             ["Step limit", "steps", 1, 1000, 8],
@@ -143,52 +237,80 @@ function VersionForm({ session: s, path, done }: { session: Session; path: strin
           </label>
         </div>
         {provider !== "builtin" && (
-          <fieldset>
+          <fieldset className="choice-group">
             <legend>Tool permissions</legend>
+            <p className="hint">
+              The model sees only the tools you grant and decides at each step which one it needs.
+            </p>
             <ResultState query={tools} />
             {tools.data &&
-              (!tools.data.pages.some((p) => p.items.some((t) => t.enabled)) ? (
-                <p>No enabled tools on this page.</p>
+              (!enabled.length ? (
+                <p className="hint">
+                  <Wrench size={15} /> No tools are enabled in this workspace.{" "}
+                  <a className="text-link" href="/tools">
+                    Open Tools
+                  </a>{" "}
+                  to install one.
+                </p>
               ) : (
-                tools.data.pages
-                  .flatMap((p) => p.items)
-                  .filter((t) => t.enabled)
-                  .map((t) => (
-                    <label className="check-label" key={t.id}>
-                      <input type="checkbox" name="tools" value={t.id} />
-                      {t.name} · v{t.version}
-                    </label>
-                  ))
+                <div className="tool-grid">
+                  {enabled.map((t) => (
+                    <ToolChoice key={t.id} tool={t} />
+                  ))}
+                </div>
               ))}
             <More query={tools} />
           </fieldset>
         )}
         {action.error}
-        <button className="primary" disabled={action.busy}>
-          Save draft version
-        </button>
+        <div className="actions">
+          <button className="primary" disabled={action.busy}>
+            Save draft version
+          </button>
+          <button type="button" className="refresh" onClick={cancel}>
+            Cancel
+          </button>
+        </div>
       </form>
     </Panel>
   );
 }
 
-function VersionCard({ v, s, path, refresh }: { v: Version; s: Session; path: string; refresh: () => void }) {
+function VersionCard({
+  v,
+  s,
+  path,
+  tools,
+  models,
+  refresh,
+}: {
+  v: Version;
+  s: Session;
+  path: string;
+  tools: Map<string, Tool>;
+  models: ModelOption[] | undefined;
+  refresh: () => void;
+}) {
   const [runForm, showRun] = useState(false),
+    [input, setInput] = useState("{}"),
     action = useAction(),
     submission = useRef({ body: "", key: "" });
+  const granted = v.tool_version_ids.map((id) => tools.get(id)?.name ?? short(id));
+  const examples = inputExamples(v.provider, granted);
+  const served = v.provider !== "openai-compatible" || models?.some((m) => m.model === v.model && m.workers > 0);
   function launch(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const raw = String(new FormData(e.currentTarget).get("input"));
     void action.perform(async () => {
-      let input;
+      let parsed;
       try {
-        input = JSON.parse(raw);
+        parsed = JSON.parse(raw);
       } catch {
         throw new Error("Enter valid JSON for the run input.");
       }
-      if (input === null || Array.isArray(input) || typeof input !== "object")
+      if (parsed === null || Array.isArray(parsed) || typeof parsed !== "object")
         throw new Error("Run input must be a JSON object.");
-      const body = JSON.stringify({ agent_version_id: v.id, input });
+      const body = JSON.stringify({ agent_version_id: v.id, input: parsed });
       if (body !== submission.current.body) submission.current = { body, key: crypto.randomUUID() };
       const run = await request<Run>(s, "/runs", {
         method: "POST",
@@ -211,9 +333,20 @@ function VersionCard({ v, s, path, refresh }: { v: Version; s: Session; path: st
         <Status value={v.state} />
         <code title={v.id}>{short(v.id)}</code>
       </div>
-      <p>
-        {v.provider} · {v.model}
+      <p className="version-summary">
+        <span className="badge">{v.provider}</span>
+        <span className="badge">{v.model}</span>
+        {granted.map((name) => (
+          <span className="badge tool" key={name}>
+            <Wrench size={12} /> {name}
+          </span>
+        ))}
       </p>
+      {models && !served && (
+        <p className="availability warn">
+          <CircleAlert size={14} /> No healthy worker serves {v.model}. Runs stay queued until one does.
+        </p>
+      )}
       <details>
         <summary>Configuration and grants</summary>
         <dl className="facts">
@@ -224,16 +357,23 @@ function VersionCard({ v, s, path, refresh }: { v: Version; s: Session; path: st
             {v.limits.max_steps} steps · {v.limits.max_tokens.toLocaleString()} tokens ·{" "}
             {v.limits.timeout_seconds}s{v.limits.max_cost_usd != null ? " · $" + v.limits.max_cost_usd : ""}
           </dd>
-          <dt>Tool version IDs</dt>
-          <dd>{v.tool_version_ids.join(", ") || "No grants"}</dd>
+          <dt>Tool grants</dt>
+          <dd>
+            {v.tool_version_ids.length
+              ? v.tool_version_ids.map((id) => (tools.get(id)?.name ?? "Unknown tool") + " (" + short(id) + ")").join(", ")
+              : "No grants"}
+          </dd>
         </dl>
       </details>
       {canWrite(s) && (
         <div className="actions">
           {v.state === "DRAFT" && (
-            <button className="primary" disabled={action.busy} onClick={() => change("publish")}>
-              Publish version
-            </button>
+            <>
+              <button className="primary" disabled={action.busy} onClick={() => change("publish")}>
+                Publish version
+              </button>
+              <span className="hint">Publishing freezes this configuration so runs can use it.</span>
+            </>
           )}
           {v.state === "PUBLISHED" && (
             <>
@@ -249,10 +389,23 @@ function VersionCard({ v, s, path, refresh }: { v: Version; s: Session; path: st
         </div>
       )}
       {runForm && v.state === "PUBLISHED" && (
-        <form className="editor" onSubmit={launch}>
+        <form className="editor run-editor" onSubmit={launch}>
+          <div className="examples" aria-label="Example inputs">
+            <span className="hint">Try:</span>
+            {examples.map((x) => (
+              <button
+                type="button"
+                className="chip"
+                key={x.label}
+                onClick={() => setInput(JSON.stringify(x.input, null, 2))}
+              >
+                {x.label}
+              </button>
+            ))}
+          </div>
           <label>
             Run input (JSON)
-            <textarea name="input" defaultValue="{}" required />
+            <textarea name="input" value={input} onChange={(e) => setInput(e.target.value)} required spellCheck={false} />
           </label>
           <button className="primary" disabled={action.busy}>
             Submit run
@@ -264,11 +417,43 @@ function VersionCard({ v, s, path, refresh }: { v: Version; s: Session; path: st
   );
 }
 
+function SetupSteps({ versions }: { versions: Version[] }) {
+  const steps = [
+    ["Create the agent", true],
+    ["Save a version", versions.length > 0],
+    ["Publish it", versions.some((v) => v.state === "PUBLISHED")],
+    ["Start a run", false],
+  ] as const;
+  return (
+    <ol className="setup-steps" aria-label="Setup progress">
+      {steps.map(([label, done], i) => (
+        <li key={label} className={done ? "done" : ""}>
+          <span>{done ? <Check size={14} /> : i + 1}</span>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function AgentDetail({ session: s, id }: { session: Session; id: string }) {
   const path = "/agents/" + id,
     q = useResource<Agent>(s, path),
     versions = usePages<Version>(s, path + "/versions"),
-    [creating, setCreating] = useState(false);
+    tools = usePages<Tool>(s, "/tools"),
+    models = useModels(s),
+    [creating, setCreating] = useState(() => new URLSearchParams(location.search).has("setup"));
+  const list = versions.data?.pages.flatMap((p) => p.items) ?? [];
+  const toolMap = new Map((tools.data?.pages.flatMap((p) => p.items) ?? []).map((t) => [t.id, t]));
+  const runnable = list.some((v) => v.state === "PUBLISHED");
+  function close() {
+    setCreating(false);
+    if (location.search) history.replaceState(null, "", location.pathname);
+  }
+  function done() {
+    close();
+    void versions.refetch();
+  }
   return (
     <>
       <a className="back" href="/agents">
@@ -276,7 +461,7 @@ export function AgentDetail({ session: s, id }: { session: Session; id: string }
       </a>
       <Heading title={q.data?.name ?? "Agent configuration"}>
         {canWrite(s) && q.data && (
-          <button className="primary" onClick={() => setCreating(!creating)}>
+          <button className="primary" onClick={() => setCreating(true)}>
             <Plus size={16} />
             New version
           </button>
@@ -284,33 +469,35 @@ export function AgentDetail({ session: s, id }: { session: Session; id: string }
       </Heading>
       <ResultState query={q} />
       {q.data && <p className="context-line">{q.data.description || q.data.id}</p>}
-      {creating && (
-        <VersionForm
-          session={s}
-          path={path + "/versions"}
-          done={() => {
-            setCreating(false);
-            void versions.refetch();
-          }}
-        />
-      )}
+      {versions.data && !runnable && canWrite(s) && <SetupSteps versions={list} />}
+      {creating && <VersionForm session={s} path={path + "/versions"} done={done} cancel={close} />}
       <Panel title="Version history">
         <ResultState query={versions} />
         {versions.data &&
-          (!versions.data.pages[0].items.length ? (
-            <p className="empty">No versions yet.</p>
+          (!list.length ? (
+            <div className="empty guide">
+              <p>
+                A version pins the instructions, model, limits and tools that a run uses. Save one, publish it, then
+                start runs from it.
+              </p>
+              {canWrite(s) && !creating && (
+                <button className="primary" onClick={() => setCreating(true)}>
+                  <Plus size={16} /> Create the first version
+                </button>
+              )}
+            </div>
           ) : (
-            versions.data.pages
-              .flatMap((p) => p.items)
-              .map((v) => (
-                <VersionCard
-                  key={v.id}
-                  s={s}
-                  v={v}
-                  path={path + "/versions"}
-                  refresh={() => void versions.refetch()}
-                />
-              ))
+            list.map((v) => (
+              <VersionCard
+                key={v.id}
+                s={s}
+                v={v}
+                path={path + "/versions"}
+                tools={toolMap}
+                models={models.data?.items}
+                refresh={() => void versions.refetch()}
+              />
+            ))
           ))}
         <More query={versions} />
       </Panel>
