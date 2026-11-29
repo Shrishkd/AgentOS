@@ -1,7 +1,8 @@
 """Tenant-scoped dashboard read models. Aggregates cover all matching rows."""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel
 from sqlalchemy import text
 
 from .access import Access
@@ -15,6 +16,33 @@ async def workspace(access: Access):
     tenant = await one(access, """SELECT id,slug,concurrency_limit,pending_limit,submissions_per_minute
         FROM tenants WHERE id=:tenant""")
     return {**tenant, "role": access.role}
+
+
+class ModelAvailability(BaseModel):
+    provider: Literal["builtin", "mock", "openai-compatible"]
+    model: str
+    workers: int
+    slots: int
+
+
+class Models(BaseModel):
+    items: list[ModelAvailability]
+
+
+@router.get("/models", response_model=Models)
+async def models(access: Access):
+    """Models a published version can use now, with the healthy capacity that serves each.
+
+    Every worker runs the built-in and mock providers. A remote model needs a worker
+    configured with that exact name, otherwise its runs wait in the queue.
+    """
+    rows = (await access.db.execute(text("SELECT remote_model,workers,slots FROM model_capacity"))).mappings().all()
+    workers, slots = sum(r["workers"] for r in rows), sum(r["slots"] for r in rows)
+    local = [{"provider": provider, "model": model, "workers": workers, "slots": slots}
+             for provider, model in (("mock", "deterministic"), ("builtin", "receipt"))]
+    remote = [{"provider": "openai-compatible", "model": r["remote_model"], "workers": r["workers"], "slots": r["slots"]}
+              for r in sorted(rows, key=lambda r: r["remote_model"] or "") if r["remote_model"]]
+    return {"items": local + remote}
 
 
 @router.get("/overview")
