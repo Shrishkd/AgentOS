@@ -15,7 +15,7 @@ To measure a fresh stack without first warming it with the regression suite, run
 python scripts/check_foundation.py --observability --benchmark-only --benchmark-report test-results/fresh.json
 ```
 
-The JSON includes individual k6 timings and status codes, database-derived run timings, first-claim worker IDs, sampled resources, aggregate usage, SQL profiles, broker redelivery and recovery observations. CI saves it as the `phase9-measurements` artifact. An installed Chrome can be selected with `AGENTOS_BROWSER_CHANNEL=chrome`. [Local test setup](../docs/operations/local-development.md)
+The JSON includes individual k6 timings and status codes, database-derived run timings and attempt outcomes, first-claim worker IDs, worker admission outcomes, sampled resources, aggregate usage, SQL profiles, broker redelivery and recovery observations. CI saves it as the `phase9-measurements` artifact. An installed Chrome can be selected with `AGENTOS_BROWSER_CHANNEL=chrome`. [Local test setup](../docs/operations/local-development.md)
 
 ## Workloads
 

@@ -45,6 +45,20 @@ def sample_resources(ids, stop):
             return snapshots
 
 
+def claim_outcomes(compose, workers=2):
+    """Sum each worker replica's process-local admission counters."""
+    script = ("import urllib.request; print(urllib.request.urlopen("
+              "'http://127.0.0.1:9464/metrics', timeout=5).read().decode())")
+    totals = Counter()
+    for index in range(1, workers + 1):
+        text = compose("exec", "-T", "--index", str(index), "worker", "python", "-c", script, capture=True)
+        for line in text.splitlines():
+            if line.startswith("agentos_worker_claim_attempts_total{"):
+                outcome = line.split('outcome="', 1)[1].split('"', 1)[0]
+                totals[outcome] += int(float(line.rsplit(" ", 1)[1]))
+    return totals
+
+
 def db_rows(sql, statement):
     return json.loads(sql("SELECT coalesce(json_agg(sample),'[]') FROM (" + statement + ") AS sample"))
 
@@ -53,6 +67,7 @@ def workload(compose, sql, token, tenant, version, name, ids, slots):
     count = CASES[name]
     scope = f"r.agent_version_id='{version}'"
     sql("SELECT pg_stat_statements_reset()")
+    claims_before = claim_outcomes(compose)
     stop = Event()
     with ThreadPoolExecutor(1) as pool:
         sampling = pool.submit(sample_resources, ids, stop)
@@ -73,6 +88,8 @@ def workload(compose, sql, token, tenant, version, name, ids, slots):
         finally:
             stop.set()
         samples = sampling.result()
+    claims = claim_outcomes(compose)
+    claims.subtract(claims_before)
 
     profile = db_rows(sql, """SELECT queryid::text,round(total_exec_time::numeric,2) AS total_ms,calls,
         left(regexp_replace(query,'[[:space:]]+',' ','g'),140) AS statement
@@ -86,16 +103,19 @@ def workload(compose, sql, token, tenant, version, name, ids, slots):
         a.worker_id::text AS first_worker,
         (SELECT sum(extract(epoch FROM ended_at-started_at)) FROM attempts WHERE run_id=r.id) AS busy_seconds,
         (SELECT count(*) FROM attempts WHERE run_id=r.id) AS attempts,
+        (SELECT json_agg(outcome ORDER BY number) FROM attempts WHERE run_id=r.id) AS attempt_outcomes,
         (SELECT count(*) FROM steps WHERE run_id=r.id) AS steps
         FROM runs r JOIN attempts a ON a.run_id=r.id AND a.number=1 WHERE {scope} ORDER BY 1""")
     usage = db_rows(sql, f"""SELECT u.status,count(*) AS calls,sum(u.input_tokens) AS input_tokens,
         sum(u.output_tokens) AS output_tokens,sum(u.estimated_cost)::text AS estimated_usd
         FROM usage_records u JOIN runs r ON r.id=u.run_id WHERE {scope} GROUP BY u.status ORDER BY u.status""")
-    assert [r["index"] for r in runs] == list(range(count))
+    assert [r["index"] for r in runs] == list(range(count)), name
     expected = "FAILED" if name == "timeout" else "SUCCEEDED"
     assert all(r["status"] == expected for r in runs), (name, Counter(r["failure_reason"] for r in runs))
-    assert all(r["dispatch_ms"] >= 0 and r["completion_ms"] > 0 for r in runs)
-    assert all(r["attempts"] == (3 if name == "timeout" else 1) for r in runs)
+    assert all(r["dispatch_ms"] >= 0 and r["completion_ms"] > 0 for r in runs), name
+    attempts = 3 if name == "timeout" else 1
+    unexpected = [(r["index"], r["attempt_outcomes"]) for r in runs if r["attempts"] != attempts]
+    assert not unexpected, (name, f"{len(unexpected)} runs did not use {attempts} attempt(s)", unexpected[:5])
     owners = Counter(r["first_worker"] for r in runs)
     if name == "burst":
         assert len(owners) >= 2, "The competing-worker workload used fewer than two workers"
@@ -114,6 +134,7 @@ def workload(compose, sql, token, tenant, version, name, ids, slots):
             "summary": {"runs": count, "elapsed_seconds": round(seconds, 3),
                         "terminal_runs_per_second": round(count / seconds, 3),
                         "failed_runs": sum(r["status"] != "SUCCEEDED" for r in runs),
+                        "claim_outcomes": {k: v for k, v in sorted(claims.items()) if v},
                         "slot_occupancy_percent": round(100 * sum(r["busy_seconds"] for r in runs) / (slots * seconds), 2),
                         "submit_ms": distribution([x["ms"] for x in submissions]),
                         "first_dispatch_ms": distribution([x["dispatch_ms"] for x in runs]),
