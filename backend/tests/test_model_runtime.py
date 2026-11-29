@@ -1,4 +1,5 @@
 import asyncio
+import json
 from decimal import Decimal
 
 import httpx
@@ -60,6 +61,38 @@ def test_normalized_http_failures(status, code, retryable, rejected):
             if status == 429:
                 assert error.value.retry_after == 2
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("parameter", ["max_completion_tokens", "max_tokens"])
+def test_output_cap_uses_the_configured_request_field(parameter):
+    sent = []
+
+    async def run():
+        def handle(request):
+            sent.append(json.loads(request.content))
+            body = {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+            # The adapter reads the raw stream to bound the response size.
+            return httpx.Response(200, stream=httpx.ByteStream(json.dumps(body).encode()))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            adapter = ChatAdapter(client, "https://fixture.invalid/v1/chat/completions", 1, parameter)
+            reply = await adapter.complete("model", [{"role": "user", "content": "hi"}], [], 7)
+            assert reply.action().answer == "ok"
+    asyncio.run(run())
+    other = {"max_completion_tokens", "max_tokens"} - {parameter}
+    assert sent[0][parameter] == 7 and not other & sent[0].keys()
+
+
+def test_token_parameter_setting_rejects_unknown_fields(monkeypatch):
+    from pydantic import ValidationError
+    from agentos.runtime import RuntimeSettings
+    for name, value in {"HOST": "db", "NAME": "agentos", "USER": "agentos_worker", "PASSWORD_FILE": __file__}.items():
+        monkeypatch.setenv("AGENTOS_DB_" + name, value)
+    monkeypatch.setenv("AGENTOS_MODEL_TOKEN_PARAMETER", "max_tokens")
+    assert RuntimeSettings().model_token_parameter == "max_tokens"
+    monkeypatch.setenv("AGENTOS_MODEL_TOKEN_PARAMETER", "max_output_tokens")
+    with pytest.raises(ValidationError):
+        RuntimeSettings()
 
 
 def test_retry_after_is_finite_and_nonnegative():

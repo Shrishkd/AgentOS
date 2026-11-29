@@ -136,12 +136,19 @@ def retry_delay(value: str | None) -> float:
     return max(0, delay) if math.isfinite(delay) else 0
 
 
+# OpenAI reasoning models reject max_tokens. Ollama and some other compatible servers
+# ignore max_completion_tokens, so an uncapped reply ends the run with provider_usage_overrun.
+TokenParameter = Literal["max_completion_tokens", "max_tokens"]
+
+
 class ChatAdapter:
-    def __init__(self, client: httpx.AsyncClient, endpoint: str, timeout: float):
+    def __init__(self, client: httpx.AsyncClient, endpoint: str, timeout: float,
+                 token_parameter: TokenParameter = "max_completion_tokens"):
         self.client, self.endpoint, self.timeout = client, endpoint, timeout
+        self.token_parameter = token_parameter
 
     async def complete(self, model, messages, tools, cap):
-        payload = {"model": model, "messages": messages, "max_completion_tokens": cap}
+        payload = {"model": model, "messages": messages, self.token_parameter: cap}
         if tools:
             payload["tools"] = tools
             payload["parallel_tool_calls"] = False

@@ -12,6 +12,7 @@ from pydantic_settings import SettingsConfigDict
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from .config import DatabaseSettings
+from .providers import TokenParameter
 from .logging import logging_config
 
 STREAM = "AGENTOS"
@@ -25,11 +26,13 @@ class RuntimeSettings(DatabaseSettings):
     broker_password_file: Path = Path("/secrets/runtime/broker")
     worker_capacity: int = Field(default=2, ge=1, le=32)
     lease_seconds: int = Field(default=15, ge=3, le=300)
+    metrics_port: int | None = Field(default=None, ge=1024, le=65535)
     model_base_url: str = ""
     remote_model: str = ""
     model_api_key_file: Path | None = None
     model_timeout_seconds: float = Field(default=20, gt=0, le=300)
     model_output_cap: int = Field(default=512, ge=1, le=16384)
+    model_token_parameter: TokenParameter = "max_completion_tokens"
     model_input_usd_per_million: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
     model_output_usd_per_million: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
 
