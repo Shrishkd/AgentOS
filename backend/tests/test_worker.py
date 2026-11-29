@@ -7,8 +7,8 @@ import pytest
 from pydantic import ValidationError
 
 from agentos.contracts import VersionInput
-from agentos.scheduler import Claim, LeaseLost
-from agentos.worker import execute, receipt, slot
+from agentos.scheduler import Claim, ClaimOutcome, LeaseLost
+from agentos.worker import CONTENTION_ATTEMPTS, execute, next_claim, receipt, slot
 
 
 def test_receipt_identifies_attempt_and_hashes_canonical_utf8():
@@ -34,7 +34,7 @@ def test_one_wakeup_drains_backlog_and_stop_prevents_another_claim():
         claims = [Claim(tenant, uuid4(), worker, 1, {}) for _ in range(2)]
         scheduler = AsyncMock()
         scheduler.seconds = 5
-        scheduler.claim.side_effect = claims
+        scheduler.attempt.side_effect = [(claim, ClaimOutcome.CLAIMED) for claim in claims]
 
         async def finish(claim, output):
             assert output["worker_id"] == str(worker)
@@ -49,8 +49,46 @@ def test_one_wakeup_drains_backlog_and_stop_prevents_another_claim():
         await asyncio.wait_for(slot(nc, scheduler, worker, stop, None), timeout=2)
         subscription.fetch.assert_awaited_once()
         wakeup.ack.assert_awaited_once()
-        assert scheduler.claim.await_count == scheduler.finish.await_count == 2
+        assert scheduler.attempt.await_count == scheduler.finish.await_count == 2
         subscription.unsubscribe.assert_awaited_once()
+
+    asyncio.run(check())
+
+
+def test_lost_lock_race_retries_instead_of_dropping_the_wakeup():
+    async def check():
+        claim = Claim(uuid4(), uuid4(), uuid4(), 1, {})
+        scheduler = AsyncMock()
+        scheduler.attempt.side_effect = [(None, ClaimOutcome.CONTENDED), (None, ClaimOutcome.EXPIRED),
+                                         (claim, ClaimOutcome.CLAIMED)]
+        assert await next_claim(scheduler, claim.worker, asyncio.Event()) == claim
+        assert scheduler.attempt.await_count == 3
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("outcome", [o for o in ClaimOutcome if o != ClaimOutcome.CLAIMED and not o.retry])
+def test_final_outcomes_end_the_claim_without_retrying(outcome):
+    async def check():
+        scheduler = AsyncMock()
+        scheduler.attempt.return_value = (None, outcome)
+        assert await next_claim(scheduler, uuid4(), asyncio.Event()) is None
+        scheduler.attempt.assert_awaited_once()
+
+    asyncio.run(check())
+
+
+def test_persistent_contention_is_bounded_and_stop_interrupts_it():
+    async def check():
+        scheduler = AsyncMock()
+        scheduler.attempt.return_value = (None, ClaimOutcome.CONTENDED)
+        assert await asyncio.wait_for(next_claim(scheduler, uuid4(), asyncio.Event()), timeout=5) is None
+        assert scheduler.attempt.await_count == CONTENTION_ATTEMPTS
+        stopped = asyncio.Event()
+        stopped.set()
+        scheduler.attempt.reset_mock()
+        assert await next_claim(scheduler, uuid4(), stopped) is None
+        scheduler.attempt.assert_awaited_once()
 
     asyncio.run(check())
 

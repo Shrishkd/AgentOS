@@ -158,17 +158,19 @@ services:
       AGENTOS_DB_PASSWORD_FILE: /secrets/runtime/password
       AGENTOS_WORKER_CAPACITY: ${AGENTOS_WORKER_CAPACITY:-2}
       AGENTOS_LEASE_SECONDS: ${AGENTOS_LEASE_SECONDS:-15}
+      AGENTOS_METRICS_PORT: ${AGENTOS_WORKER_METRICS_PORT:-9464}
       AGENTOS_MODEL_BASE_URL: ${AGENTOS_MODEL_BASE_URL:-}
       AGENTOS_REMOTE_MODEL: ${AGENTOS_REMOTE_MODEL:-}
       AGENTOS_MODEL_TIMEOUT_SECONDS: ${AGENTOS_MODEL_TIMEOUT_SECONDS:-20}
       AGENTOS_MODEL_OUTPUT_CAP: ${AGENTOS_MODEL_OUTPUT_CAP:-512}
+      AGENTOS_MODEL_TOKEN_PARAMETER: ${AGENTOS_MODEL_TOKEN_PARAMETER:-}
       AGENTOS_MODEL_INPUT_USD_PER_MILLION: ${AGENTOS_MODEL_INPUT_USD_PER_MILLION:-}
       AGENTOS_MODEL_OUTPUT_USD_PER_MILLION: ${AGENTOS_MODEL_OUTPUT_USD_PER_MILLION:-}
     volumes:
       - worker-secret:/secrets/runtime:ro
     healthcheck:
       <<: *probe
-      test: ["CMD", "python", "-m", "agentos.worker", "health"]
+      test: ["CMD", "python", "-m", "agentos.probe", "worker"]
 
   operator:
     <<: *backend

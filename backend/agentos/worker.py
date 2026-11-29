@@ -1,21 +1,22 @@
 import asyncio
 import hashlib
 import json
-from pathlib import Path
-from uuid import UUID, uuid4
+import random
+from uuid import uuid4
 
 import httpx
 from nats.errors import TimeoutError as FetchTimeout
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
 
-from .runtime import CONSUMER, STREAM, RuntimeSettings, log_error, pause, serve
-from .scheduler import Claim, LeaseLost, RetryScheduled, RunInterrupted, Scheduler
+from . import probe
+from .runtime import CONSUMER, STREAM, log_error, pause, serve
+from .scheduler import Claim, ClaimOutcome, LeaseLost, RetryScheduled, RunInterrupted, Scheduler
 from .model_engine import ModelEngine
 from .telemetry import execution_span, failed, set_outcome
 from .providers import ChatAdapter, MockAdapter, ModelFailure, Prices
+from .worker_metrics import CLAIMS, WAKEUPS, serve_metrics
 
-SESSION_FILE = Path("/tmp/agentos-worker-id")
+HEALTH_MARKER = probe.MARKERS["worker"]
+CONTENTION_ATTEMPTS = 20
 
 
 def receipt(claim: Claim) -> dict:
@@ -59,6 +60,23 @@ async def execute_attempt(scheduler, claim, models, span):
         await asyncio.gather(work, return_exceptions=True)
 
 
+async def next_claim(scheduler, worker, stop) -> Claim | None:
+    """Admit the next eligible run, retrying while another claimer briefly holds its lock.
+
+    Without the retry a slot that loses a lock race discards its wakeup and stays idle
+    until the publisher's repair scan, which serialized dispatch at about one run per scan.
+    """
+    for attempt in range(CONTENTION_ATTEMPTS):
+        claim, outcome = await scheduler.attempt(worker)
+        CLAIMS.labels(outcome.value).inc()
+        if not outcome.retry or stop.is_set():
+            return claim
+        if outcome == ClaimOutcome.CONTENDED:
+            # Admission holds the lock for milliseconds. Jitter separates competing slots.
+            await pause(stop, random.uniform(0.005, 0.02) * min(attempt + 1, 5))
+    return None
+
+
 async def slot(nc, scheduler, worker, stop, models):
     js = nc.jetstream()
     sub = await js.pull_subscribe_bind(stream=STREAM, consumer=CONSUMER)
@@ -73,16 +91,17 @@ async def slot(nc, scheduler, worker, stop, models):
                 if stop.is_set():
                     await msg.nak()
                     break
-                claim = await scheduler.claim(worker)
+                claim = await next_claim(scheduler, worker, stop)
                 # A failed database transaction leaves this delivery unacknowledged.
                 await msg.ack()
+                WAKEUPS.labels("claimed" if claim else "empty").inc()
                 # One hint can wake several competing slots. Keep draining eligible
                 # work after a win even if other slots consumed hints while locked.
                 while claim:
                     await execute(scheduler, claim, models)
                     if stop.is_set() or not nc.is_connected:
                         break
-                    claim = await scheduler.claim(worker)
+                    claim = await next_claim(scheduler, worker, stop)
             except LeaseLost as exc:
                 log_error("worker_fenced", exc)
             except Exception as exc:
@@ -93,6 +112,7 @@ async def slot(nc, scheduler, worker, stop, models):
 
 
 async def worker_loop(cfg, engine, nc, stop):
+    serve_metrics(cfg.metrics_port)
     scheduler = Scheduler(engine, cfg.lease_seconds, cfg.remote_model or None)
     headers = {}
     if cfg.remote_model and cfg.model_api_key_file:
@@ -106,7 +126,7 @@ async def worker_loop(cfg, engine, nc, stop):
         prices = None
         if cfg.remote_model:
             adapters["openai-compatible"] = ChatAdapter(client, cfg.model_base_url.rstrip("/") + "/chat/completions",
-                                                        cfg.model_timeout_seconds)
+                                                        cfg.model_timeout_seconds, cfg.model_token_parameter)
             if cfg.model_input_usd_per_million is not None:
                 prices = Prices(cfg.model_input_usd_per_million, cfg.model_output_usd_per_million)
         models = ModelEngine(scheduler, adapters, prices, cfg.model_output_cap)
@@ -116,7 +136,6 @@ async def worker_loop(cfg, engine, nc, stop):
 async def run_slots(cfg, nc, stop, scheduler, models):
     worker = uuid4()
     await scheduler.register(worker, cfg.worker_capacity)
-    SESSION_FILE.write_text(str(worker))
     tasks = [asyncio.create_task(slot(nc, scheduler, worker, stop, models)) for _ in range(cfg.worker_capacity)]
     try:
         while not stop.is_set():
@@ -124,6 +143,8 @@ async def run_slots(cfg, nc, stop, scheduler, models):
                 raise RuntimeError("Worker consumer unavailable")
             try:
                 await scheduler.heartbeat(worker)
+                # Mirror the session's database health window for the container probe.
+                probe.mark(HEALTH_MARKER, cfg.lease_seconds)
                 for _ in range(8):
                     if not await scheduler.recover_one():
                         break
@@ -135,6 +156,7 @@ async def run_slots(cfg, nc, stop, scheduler, models):
             await pause(stop, min(2, cfg.lease_seconds / 4))
     finally:
         stop.set()
+        probe.clear(HEALTH_MARKER)
         try:
             await scheduler.drain(worker)
             await asyncio.wait(tasks, timeout=8)
@@ -145,20 +167,10 @@ async def run_slots(cfg, nc, stop, scheduler, models):
         await scheduler.drain(worker, stopped=True)
 
 
-async def healthy():
-    cfg = RuntimeSettings()
-    engine = create_async_engine(cfg.database_url())
-    try:
-        async with engine.connect() as db:
-            return await db.scalar(text("""SELECT NOT draining AND healthy_until>clock_timestamp()
-                FROM workers WHERE id=:id"""), {"id": UUID(SESSION_FILE.read_text())})
-    finally:
-        await engine.dispose()
-
-
 if __name__ == "__main__":
     import sys
 
     if sys.argv[1:] == ["health"]:
-        raise SystemExit(0 if asyncio.run(healthy()) else 1)
+        # Kept for existing deployments. Prefer the lighter `python -m agentos.probe worker`.
+        raise SystemExit(probe.main(["worker"]))
     asyncio.run(serve(worker_loop))
