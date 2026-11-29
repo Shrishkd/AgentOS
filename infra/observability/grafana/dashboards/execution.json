@@ -139,6 +139,36 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Worker admission outcomes",
+      "description": "Admission transactions per second by outcome. Sustained 'contended' with idle slots points to lock contention; 'idle' means no eligible work.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "agentos-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(agentos_worker_claim_attempts_total[1m]))",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "ops"
+        },
+        "overrides": []
+      }
     }
   ]
 }

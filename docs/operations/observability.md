@@ -6,7 +6,7 @@ From the repository root, start the API, workers and local monitoring services. 
 docker compose -f compose.yaml -f compose.observability.yaml up -d --build
 ```
 
-Open **Execution health** for run states, healthy workers and retry outcomes. **Model usage** shows provider-reported tokens, estimated cost and invocation settlement states. The charts show totals across tenants at each scrape. Their time range selects the period of snapshots displayed. Grafana and Jaeger are loopback-only operator tools with access to system-wide data. Override their host ports with `AGENTOS_GRAFANA_PORT` and `AGENTOS_JAEGER_PORT`. [Execution health](http://127.0.0.1:3000/d/agentos-execution) · [Model usage](http://127.0.0.1:3000/d/agentos-usage)
+Open **Execution health** for run states, healthy workers, retry outcomes and worker admission outcomes. **Model usage** shows provider-reported tokens, estimated cost and invocation settlement states. The charts show totals across tenants at each scrape. Their time range selects the period of snapshots displayed. Grafana and Jaeger are loopback-only operator tools with access to system-wide data. Override their host ports with `AGENTOS_GRAFANA_PORT` and `AGENTOS_JAEGER_PORT`. [Execution health](http://127.0.0.1:3000/d/agentos-execution) · [Model usage](http://127.0.0.1:3000/d/agentos-usage)
 
 ## Follow a run
 
@@ -38,6 +38,8 @@ Invoke-RestMethod "$runUrl/usage" -Headers $headers
 The first request sums settled rows and counts reported, rejected, unknown, outstanding and unpriced invocations. Omit `run_id` for tenant totals. Optional `since` and `until` select invocations by creation time using an inclusive start and exclusive end. Both timestamps require a time zone. The second request lists individual invocations with cursor pagination.
 
 Only reported rows contribute token totals. Estimated USD sums the reported rows with known prices. Consult the unpriced and unknown counts before interpreting a zero. Prometheus scrapes the internal API every five seconds. Its bounded labels exclude tenant, run and model identifiers.
+
+Workers also serve process-local counters on port 9464. Prometheus discovers every scaled replica through Compose DNS. `agentos_worker_claim_attempts_total{outcome}` counts admission transactions by outcome (`claimed`, `idle`, `contended`, `tenant_full`, `worker_full`, `worker_unavailable`, `expired`). `agentos_worker_wakeups_total{result}` counts broker wakeups that did or did not start a run. Counters reset when a worker restarts, so query them with `rate()` or `increase()`.
 
 ## Verify locally
 
