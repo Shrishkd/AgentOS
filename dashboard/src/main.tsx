@@ -16,6 +16,8 @@ import {
   Plug,
   Settings2,
   Sun,
+  TriangleAlert,
+  Wrench,
 } from "lucide-react";
 import Approvals from "./Approvals";
 import Health from "./SystemHealth";
@@ -23,7 +25,8 @@ import { loadHealth } from "./health";
 import { Agents, AgentDetail } from "./Agents";
 import { Runs, RunDetail } from "./Runs";
 import { Analytics, Overview, Workers } from "./Operations";
-import { navigate, request, type Session, type Workspace } from "./api";
+import { Tools } from "./Tools";
+import { navigate, request, tokenSecondsLeft, type Session, type Workspace } from "./api";
 import { Heading, Panel, useAction } from "./ui";
 import "@fontsource-variable/inter/wght.css";
 import "./style.css";
@@ -34,12 +37,33 @@ const routes = [
   { path: "/agents", label: "Agents", icon: Boxes },
   { path: "/runs", label: "Runs", icon: ListTree },
   { path: "/approvals", label: "Approvals", icon: ClipboardCheck },
+  { path: "/tools", label: "Tools", icon: Wrench },
   { path: "/workers", label: "Workers", icon: Cpu },
   { path: "/analytics", label: "Usage & analytics", icon: ChartNoAxesCombined },
   { path: "/system-health", label: "System health", icon: Activity },
   { path: "/settings", label: "Settings", icon: Settings2 },
 ];
 type Theme = "system" | "light" | "dark";
+// Opt-in only. sessionStorage is scoped to this tab and cleared when the tab closes or on disconnect.
+const SAVED_SESSION = "agentos-session";
+type Credentials = { tenant: string; token: string };
+
+async function open(credentials: Credentials): Promise<Session> {
+  const workspace = await request<Workspace>(credentials, "/workspace");
+  return { ...credentials, key: crypto.randomUUID(), workspace };
+}
+
+function savedCredentials(): Credentials | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SAVED_SESSION) ?? "null");
+    if (saved?.tenant && saved?.token && (tokenSecondsLeft(saved.token) ?? 1) > 0) return saved;
+  } catch {
+    /* Ignore an unreadable entry. */
+  }
+  sessionStorage.removeItem(SAVED_SESSION);
+  return null;
+}
+
 function Connect({ onConnect, inbox }: { onConnect: (s: Session) => void; inbox: boolean }) {
   const action = useAction();
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -49,9 +73,11 @@ function Connect({ onConnect, inbox }: { onConnect: (s: Session) => void; inbox:
       tenant: String(data.get("tenant")).trim(),
       token: String(data.get("token")).trim(),
     };
+    const remember = data.get("remember") === "on";
     void action.perform(async () => {
-      const workspace = await request<Workspace>(credentials, "/workspace");
-      onConnect({ ...credentials, key: crypto.randomUUID(), workspace });
+      const session = await open(credentials);
+      if (remember) sessionStorage.setItem(SAVED_SESSION, JSON.stringify(credentials));
+      onConnect(session);
     });
   }
   return (
@@ -74,6 +100,10 @@ function Connect({ onConnect, inbox }: { onConnect: (s: Session) => void; inbox:
       <label>
         Access token
         <input type="password" name="token" required autoComplete="off" />
+      </label>
+      <label className="check-label">
+        <input type="checkbox" name="remember" />
+        Keep me connected in this browser tab
       </label>
       {action.error}
       <button className="primary" disabled={action.busy}>
@@ -131,6 +161,21 @@ function ServiceSummary() {
 function App() {
   const [path, setPath] = useState(location.pathname);
   const [session, setSession] = useState<Session | null>(null);
+  const [restoring, setRestoring] = useState(() => savedCredentials() !== null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const saved = savedCredentials();
+    if (!saved) return;
+    open(saved)
+      .then(setSession)
+      .catch(() => sessionStorage.removeItem(SAVED_SESSION))
+      .finally(() => setRestoring(false));
+  }, []);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+  const secondsLeft = session ? tokenSecondsLeft(session.token, now) : null;
   const [theme, setTheme] = useState<Theme>(() => {
     const t = localStorage.getItem("agentos-theme");
     return t === "light" || t === "dark" ? t : "system";
@@ -178,6 +223,7 @@ function App() {
   }, [title]);
   function disconnect() {
     if (session) cache.removeQueries({ queryKey: [session.key] });
+    sessionStorage.removeItem(SAVED_SESSION);
     setSession(null);
   }
   let page;
@@ -225,6 +271,12 @@ function App() {
         )}
       </>
     );
+  else if (!session && restoring)
+    page = (
+      <p className="feedback" role="status">
+        Restoring your workspace connection…
+      </p>
+    );
   else if (!session)
     page = (
       <>
@@ -242,6 +294,7 @@ function App() {
   else if (base === "/workers") page = <Workers session={session} />;
   else if (base === "/analytics") page = <Analytics session={session} />;
   else if (base === "/approvals") page = <Approvals session={session} />;
+  else if (base === "/tools") page = <Tools session={session} />;
   else page = <Overview session={session} />;
   return (
     <div
@@ -316,6 +369,17 @@ function App() {
             </button>
           </div>
         </header>
+        {secondsLeft !== null && secondsLeft < 300 && (
+          <div className="token-banner" role="alert">
+            <TriangleAlert size={17} />
+            {secondsLeft > 0
+              ? `Your access token expires in ${Math.max(1, Math.ceil(secondsLeft / 60))} min. Issue a new one with the operator token command and reconnect.`
+              : "Your access token has expired. Issue a new one with the operator token command and reconnect."}
+            <button className="refresh" onClick={disconnect}>
+              Reconnect
+            </button>
+          </div>
+        )}
         <section className="content" key={(session?.key ?? "guest") + path}>
           {page}
         </section>

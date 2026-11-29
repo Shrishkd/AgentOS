@@ -758,3 +758,359 @@ td summary {
     font-size: 1.2rem;
   }
 }
+
+/* Guided configuration ---------------------------------------------------- */
+.hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.hint.notice {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--soft);
+}
+.connect .check-label,
+.editor .check-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 450;
+}
+.choice-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.choice-group legend {
+  font-size: 0.91rem;
+  font-weight: 550;
+  margin-bottom: 6px;
+}
+.provider-grid,
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+.provider-card,
+.tool-choice {
+  display: grid;
+  gap: 4px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  font-weight: 400;
+  transition: border-color 0.15s, background 0.15s;
+}
+.provider-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.provider-card:hover,
+.tool-choice:hover {
+  border-color: var(--accent);
+}
+.provider-card.chosen {
+  border-color: var(--accent);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.provider-card:has(input:focus-visible) {
+  outline: 3px solid #399c6a;
+  outline-offset: 2px;
+}
+.provider-card small,
+.tool-choice small {
+  color: var(--muted);
+  font-size: 0.83rem;
+  line-height: 1.4;
+}
+.tool-choice {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  column-gap: 10px;
+}
+.tool-choice input {
+  margin-top: 3px;
+}
+.tool-choice span {
+  display: grid;
+  gap: 3px;
+}
+.tool-choice strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-style: normal;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.badge.warn {
+  background: var(--warning);
+  color: var(--warn);
+}
+.badge.tool {
+  background: var(--tint);
+  color: var(--accent);
+}
+.version-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.availability {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 450;
+  margin-top: 4px;
+}
+.availability.ok {
+  color: var(--accent);
+}
+.availability.warn {
+  color: var(--warn);
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.chip {
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 0.83rem;
+}
+.chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.run-editor {
+  padding: 16px 0 0;
+}
+.run-editor textarea {
+  font-family: ui-monospace, monospace;
+  font-size: 0.86rem;
+  min-height: 120px;
+}
+.setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 18px;
+  counter-reset: none;
+}
+.setup-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 540;
+}
+.setup-steps li span {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--soft);
+  font-size: 0.78rem;
+}
+.setup-steps li.done {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.setup-steps li.done span {
+  background: var(--accent);
+  color: var(--surface);
+}
+.empty.guide {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.empty.guide p {
+  margin: 0;
+  max-width: 60ch;
+}
+
+/* Run outcome ------------------------------------------------------------- */
+.outcome {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.outcome > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.outcome div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.outcome p {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.outcome a {
+  color: var(--accent);
+  font-weight: 580;
+}
+.outcome code {
+  justify-self: start;
+}
+.outcome.good {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.outcome.good > svg {
+  color: var(--accent);
+}
+.outcome.bad,
+.outcome.wait {
+  background: var(--warning);
+}
+.outcome.bad > svg,
+.outcome.wait > svg {
+  color: var(--warn);
+}
+.token-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px clamp(20px, 4vw, 60px);
+  background: var(--warning);
+  color: var(--warn);
+  font-size: 0.88rem;
+  font-weight: 520;
+}
+.token-banner .refresh {
+  margin-left: auto;
+}
+
+/* Tool catalog ------------------------------------------------------------ */
+.tool-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  padding: 18px 20px 20px;
+}
+.tool-card {
+  display: grid;
+  align-content: start;
+  gap: 11px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.tool-card p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.tool-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tool-card-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 640;
+  font-family: ui-monospace, monospace;
+  flex: 1;
+  min-width: 0;
+}
+.tool-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--tint);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.tool-card .actions {
+  margin-top: 2px;
+}
+.parameters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.parameters li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  font-size: 0.82rem;
+}
+.parameters small {
+  color: var(--muted);
+}
+.state-enabled {
+  background: var(--tint);
+  color: var(--accent);
+}
+.state-disabled {
+  background: var(--warning);
+  color: var(--warn);
+}
+.field {
+  display: grid;
+  gap: 6px;
+  font-size: 0.91rem;
+  font-weight: 550;
+}
