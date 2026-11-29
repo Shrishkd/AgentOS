@@ -1,16 +1,18 @@
 import asyncio
 import json
 import sys
-from pathlib import Path
-from time import monotonic, time
+from time import monotonic
 from uuid import uuid4
 
 from nats.js.api import AckPolicy, ConsumerConfig, RetentionPolicy, StorageType, StreamConfig
 from sqlalchemy import text
 
+from . import probe
 from .runtime import CONSUMER, STREAM, SUBJECT, log_error, pause, serve
 
-HEARTBEAT = Path("/tmp/agentos-publisher-ready")
+HEALTH_MARKER = probe.MARKERS["publisher"]
+# A healthy loop scans every two seconds. Allow several missed scans before failing the probe.
+HEALTH_SECONDS = 15
 
 
 async def publish_one(engine, js) -> bool:
@@ -33,7 +35,7 @@ async def publish_one(engine, js) -> bool:
 
 
 async def publish_loop(cfg, engine, nc, stop):
-    HEARTBEAT.unlink(missing_ok=True)
+    probe.clear(HEALTH_MARKER)
     js = nc.jetstream(timeout=2)
     configured = False
     next_scan = 0
@@ -55,7 +57,7 @@ async def publish_loop(cfg, engine, nc, stop):
                     await js.publish(SUBJECT, b'{"schema":1,"repair":true}', timeout=2)
                 next_scan = monotonic() + 2
                 if nc.is_connected:
-                    HEARTBEAT.touch()
+                    probe.mark(HEALTH_MARKER, HEALTH_SECONDS)
             if not published:
                 await pause(stop, 0.2)
         except Exception as exc:
@@ -66,5 +68,6 @@ async def publish_loop(cfg, engine, nc, stop):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["health"]:
-        raise SystemExit(0 if HEARTBEAT.exists() and time() - HEARTBEAT.stat().st_mtime < 15 else 1)
+        # Kept for existing deployments. Prefer the lighter `python -m agentos.probe publisher`.
+        raise SystemExit(probe.main(["publisher"]))
     asyncio.run(serve(publish_loop))
