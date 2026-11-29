@@ -32,7 +32,8 @@ async def initialize(port, password):
             db = await asyncpg.connect(host="127.0.0.1", port=port, database="postgres",
                                        user="postgres", password=password, timeout=2)
             break
-        except (OSError, asyncpg.PostgresConnectionError):
+        # A server that accepts TCP while still starting answers with CannotConnectNowError.
+        except (OSError, asyncpg.PostgresConnectionError, asyncpg.CannotConnectNowError):
             if monotonic() >= deadline:
                 raise
             await asyncio.sleep(0.25)
