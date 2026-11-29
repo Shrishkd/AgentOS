@@ -4,6 +4,7 @@ import json
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from uuid import UUID
 
 from sqlalchemy import text
@@ -15,6 +16,25 @@ from .lifecycle import transition
 
 EXPIRY = "clock_timestamp()+make_interval(secs => :seconds)"
 SUPPORTED = "(q.provider IN ('builtin','mock') OR (q.provider='openai-compatible' AND q.model=:remote))"
+ELIGIBLE_TENANT = f"""EXISTS (SELECT FROM execution_queue q WHERE q.tenant_id=t.id AND {SUPPORTED})
+    AND (SELECT count(*) FROM worker_leases l WHERE l.tenant_id=t.id
+         AND l.expires_at>clock_timestamp()) < t.concurrency_limit"""
+
+
+class ClaimOutcome(StrEnum):
+    """Why one admission transaction did or did not start a run."""
+    CLAIMED = "claimed"
+    IDLE = "idle"  # No compatible queued work within any tenant's concurrency limit.
+    CONTENDED = "contended"  # Eligible work exists, but another claimer holds its tenant or run lock.
+    TENANT_FULL = "tenant_full"  # The tenant reached its concurrency limit after the lock was granted.
+    WORKER_FULL = "worker_full"  # Every slot of this worker session holds a live lease.
+    WORKER_UNAVAILABLE = "worker_unavailable"  # The session is draining or its health expired.
+    EXPIRED = "expired"  # The selected run reached its deadline during admission.
+
+    @property
+    def retry(self) -> bool:
+        """Another admission can succeed immediately or once the competing claimer commits."""
+        return self in (ClaimOutcome.CONTENDED, ClaimOutcome.EXPIRED)
 
 
 @dataclass(frozen=True)
@@ -78,38 +98,48 @@ class Scheduler:
                 {"id": worker, "stopped": stopped})
 
     async def claim(self, worker: UUID) -> Claim | None:
+        claim, _ = await self.attempt(worker)
+        return claim
+
+    async def attempt(self, worker: UUID) -> tuple[Claim | None, ClaimOutcome]:
+        """Run one admission transaction and report why it did not start a run.
+
+        SKIP LOCKED keeps competing claimers from queueing behind one tenant. A skipped
+        lock is reported as CONTENDED so the caller can retry instead of discarding its
+        wakeup and idling until the publisher's next repair scan.
+        """
         async with self.engine.begin() as db:
-            tenant = await db.scalar(text(f"""SELECT t.id FROM tenants t
-                WHERE EXISTS (SELECT FROM execution_queue q WHERE q.tenant_id=t.id AND {SUPPORTED})
-                AND (SELECT count(*) FROM worker_leases l WHERE l.tenant_id=t.id
-                     AND l.expires_at>clock_timestamp()) < t.concurrency_limit
-                ORDER BY t.last_admitted_at NULLS FIRST,t.id LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED"""), {"remote": self.remote_model})
+            remote = {"remote": self.remote_model}
+            tenant = await db.scalar(text(f"""SELECT t.id FROM tenants t WHERE {ELIGIBLE_TENANT}
+                ORDER BY t.last_admitted_at NULLS FIRST,t.id LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED"""), remote)
             if tenant is None:
-                return None
+                eligible = await db.scalar(text(f"SELECT EXISTS (SELECT FROM tenants t WHERE {ELIGIBLE_TENANT})"), remote)
+                return None, ClaimOutcome.CONTENDED if eligible else ClaimOutcome.IDLE
             # Recheck capacity in a fresh READ COMMITTED snapshot after obtaining the tenant lock.
             params = {"tenant": tenant, "worker": worker, "seconds": self.seconds, "remote": self.remote_model}
             available = await db.scalar(text("""SELECT concurrency_limit > (SELECT count(*) FROM worker_leases
                 WHERE tenant_id=:tenant AND expires_at>clock_timestamp()) FROM tenants WHERE id=:tenant"""), params)
             if not available:
-                return None
+                return None, ClaimOutcome.TENANT_FULL
+            queued = f"""FROM runs r JOIN execution_queue q ON q.id=r.id JOIN agent_versions v ON v.id=r.agent_version_id
+                WHERE q.tenant_id=:tenant AND r.status='QUEUED' AND {SUPPORTED}"""
             row = (await db.execute(text(f"""SELECT r.id,r.revision,r.input,r.deadline_at,r.traceparent,v.id AS version,
-                v.provider,v.model,v.instructions,v.limits FROM runs r JOIN execution_queue q ON q.id=r.id
-                JOIN agent_versions v ON v.id=r.agent_version_id WHERE q.tenant_id=:tenant AND r.status='QUEUED'
-                AND {SUPPORTED} ORDER BY q.priority DESC,q.enqueued_at,q.id
+                v.provider,v.model,v.instructions,v.limits {queued} ORDER BY q.priority DESC,q.enqueued_at,q.id
                 LIMIT 1 FOR UPDATE OF r SKIP LOCKED"""), params)).mappings().one_or_none()
             if row is None:
-                return None
+                waiting = await db.scalar(text(f"SELECT EXISTS (SELECT {queued})"), params)
+                return None, ClaimOutcome.CONTENDED if waiting else ClaimOutcome.IDLE
             capacity = await db.scalar(text("""SELECT capacity FROM workers WHERE id=:worker AND NOT draining
                 AND healthy_until>clock_timestamp() FOR UPDATE"""), params)
             if capacity is None:
-                return None
+                return None, ClaimOutcome.WORKER_UNAVAILABLE
             used = await db.scalar(text("SELECT count(*) FROM worker_leases WHERE owner_id=:worker AND expires_at>clock_timestamp()"), params)
             if used >= capacity:
-                return None
+                return None, ClaimOutcome.WORKER_FULL
             run_id = row["id"]
             result = await transition(RunContext(db, tenant), run_id, State.QUEUED, State.RUNNING, row["revision"])
             if result["status"] != State.RUNNING:
-                return None
+                return None, ClaimOutcome.EXPIRED
             params["run"] = run_id
             generation = await db.scalar(text(f"""INSERT INTO worker_leases (tenant_id,run_id,owner_id,generation,expires_at)
                 VALUES (:tenant,:run,:worker,1,{EXPIRY}) ON CONFLICT (run_id) DO UPDATE SET
@@ -119,7 +149,7 @@ class Scheduler:
                 VALUES (:tenant,:run,:worker,:generation)"""), {**params, "generation": generation})
             await db.execute(text("UPDATE tenants SET last_admitted_at=clock_timestamp() WHERE id=:tenant"), params)
             spec = RunSpec(row["version"], row["provider"], row["model"], row["instructions"], row["limits"], row["deadline_at"])
-            return Claim(tenant, run_id, worker, generation, row["input"], spec, row["traceparent"])
+            return Claim(tenant, run_id, worker, generation, row["input"], spec, row["traceparent"]), ClaimOutcome.CLAIMED
 
     async def _locked(self, db: AsyncConnection, claim: Claim):
         params = {"run": claim.run, "worker": claim.worker, "generation": claim.generation}
