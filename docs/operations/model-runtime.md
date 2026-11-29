@@ -41,6 +41,7 @@ Set the base URL and exact model name in the root `.env`. Workers append `/chat/
 | AGENTOS_MODEL_API_KEY_FILE | Optional worker-local file containing a bearer credential. A credentialed endpoint requires HTTPS. |
 | AGENTOS_MODEL_TIMEOUT_SECONDS | Whole-request HTTP timeout, also bounded by the run deadline. Default 20 seconds. |
 | AGENTOS_MODEL_OUTPUT_CAP | Maximum completion tokens requested per invocation. Default 512. The remaining run budget can reduce it. |
+| AGENTOS_MODEL_TOKEN_PARAMETER | Request field that carries the output cap: `max_completion_tokens` (default, required by OpenAI reasoning models) or `max_tokens`. Ollama ignores `max_completion_tokens`, so set `max_tokens` for Ollama. An uncapped reply that exceeds its reservation fails the run with `provider_usage_overrun`. |
 | AGENTOS_MODEL_INPUT_USD_PER_MILLION / AGENTOS_MODEL_OUTPUT_USD_PER_MILLION | Operator-supplied input and output prices per million tokens. A remote run with a monetary limit requires both. Unpriced calls report unknown cost. Mock pricing is zero. |
 
 For a credentialed endpoint, add the following to a local Compose override and set `AGENTOS_MODEL_KEY_PATH` to the host key file. Keep that file outside the repository.
@@ -56,7 +57,7 @@ secrets:
     file: ${AGENTOS_MODEL_KEY_PATH}
 ```
 
-Recreate the workers with `docker compose up -d --build --scale worker=2 worker`. Publish a version with provider `openai-compatible` and the configured model. The endpoint receives the pinned instructions and JSON input. Tool-enabled runs use native function calls, call IDs and tool-result messages. The adapter requests `max_completion_tokens` and requires reported prompt and completion usage. Each turn accepts one final text answer or one function proposal. The Phase 4 tool counts up to 8,192 Unicode code points and requires an enabled, explicitly granted tenant tool version.
+Recreate the workers with `docker compose up -d --build --scale worker=2 worker`. Publish a version with provider `openai-compatible` and the configured model. The endpoint receives the pinned instructions and JSON input. Tool-enabled runs use native function calls, call IDs and tool-result messages. The adapter sends the output cap in the configured token field and requires reported prompt and completion usage. Each turn accepts one final text answer or one function proposal. The Phase 4 tool counts up to 8,192 Unicode code points and requires an enabled, explicitly granted tenant tool version.
 
 ### Verify a live tool call with Ollama
 
@@ -67,6 +68,7 @@ ollama pull qwen3:0.6b
 $env:AGENTOS_MODEL_BASE_URL = 'http://host.docker.internal:11434/v1'
 $env:AGENTOS_REMOTE_MODEL = 'qwen3:0.6b'
 $env:AGENTOS_MODEL_TIMEOUT_SECONDS = '120'
+$env:AGENTOS_MODEL_TOKEN_PARAMETER = 'max_tokens'
 $env:AGENTOS_MODEL_INPUT_USD_PER_MILLION = '0'
 $env:AGENTOS_MODEL_OUTPUT_USD_PER_MILLION = '0'
 docker compose up -d --build --scale worker=2 --wait
