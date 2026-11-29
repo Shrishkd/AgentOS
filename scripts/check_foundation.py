@@ -84,7 +84,9 @@ def main(browser: bool, observability: bool, benchmark_report: Path | None = Non
             subprocess.run([shutil.which("npm.cmd" if os.name == "nt" else "npm"), "run", "test:browser",
                             "--", "system-health.spec.ts"],
                            cwd=ROOT / "dashboard", env={**env, "AGENTOS_TEST_URL": base}, check=True)
-        assert sql("SELECT version_num FROM alembic_version") == "0008_operations"
+        # Compare with the code's own head so a new migration does not need a test edit.
+        head = compose("run", "--rm", "--no-deps", "-T", "migrate", "alembic", "heads", capture=True).split()[0]
+        assert sql("SELECT version_num FROM alembic_version") == head, head
         sql("CREATE TABLE persistence_probe AS SELECT 42 AS value")
         compose("run", "--rm", "--no-deps", "migrate")
         compose("run", "--rm", "--no-deps", "migrate", "alembic", "downgrade", "base")
