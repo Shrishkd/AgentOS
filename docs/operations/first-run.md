@@ -11,7 +11,15 @@ $headers = @{ Authorization = "Bearer $accessToken" }
 $rootUrl = "http://127.0.0.1:8080/v1/tenants/$tenantId"
 ```
 
-Open the [dashboard](http://127.0.0.1:8080) and enter the tenant ID and access token. Under **Agents**, choose **Create agent**, then **New version**. Select the mock provider for a local deterministic run. Save the draft, publish it, select **Start run**, and submit a JSON object. The run detail page tails the execution timeline. Workspace navigation keeps the session in memory. Reloading or disconnecting clears the token. Settings saves the theme preference on this device.
+Open the [dashboard](http://127.0.0.1:8080) and enter the tenant ID and access token. Under **Agents**, choose **Create agent**. Saving it opens the first version with a setup checklist. Pick a provider:
+
+- **Mock model** runs locally with no model server. It answers with the input, or calls a granted tool when the input asks for one.
+- **Real model** sends requests to an Ollama or OpenAI-compatible server. The model field suggests names that healthy workers serve and warns when none does, because those runs would wait in the queue. [Connect a model](model-runtime.md)
+- **Built-in receipt** skips the model and returns a hash of the input.
+
+Grant tools under **Tool permissions**. The model sees only granted tools and decides which one each step needs. Administrators install tools from the **Tools** page. Save the draft, publish it, then select **Start run**. The **Try** buttons fill in an input that exercises each granted tool. The run page shows the answer, or explains a failure code in plain language, and tails the execution timeline.
+
+The dashboard keeps the token in page memory, so reloading or disconnecting clears it. Tick **Keep me connected in this browser tab** to survive reloads. The token then stays in that tab's session storage until you disconnect or close the tab. A banner warns five minutes before the token expires. Settings saves the theme preference on this device.
 
 For the equivalent API workflow, create an agent once. On subsequent visits, retrieve its ID with `GET /agents`. The same agent can have multiple published versions.
 

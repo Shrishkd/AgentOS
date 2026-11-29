@@ -55,7 +55,7 @@ if ($reportId) { Invoke-RestMethod -Uri "$root/reports/$reportId" -Headers $head
 | `web_search` | Returns up to five English Wikipedia page titles for the approved query. | Approval required |
 | `http_get` | Reads a bounded UTF-8 response from the approved HTTPS URL on `www.rfc-editor.org`. | Approval required |
 
-Use `GET /tools/catalog` to inspect the deployed schemas, timeouts, output limits and risks. A tenant administrator registers a version with `POST /tools` and can disable it with `PATCH /tools/{id}` and `{"enabled":false}`. Grant the registered ID when publishing an agent version. The worker advertises only enabled, recognized, granted versions to the model.
+The dashboard's **Tools** page lists every deployed tool with its inputs, timeout, output limit and whether it needs approval. Tenant administrators install, disable and re-enable tools there. Through the API, use `GET /tools/catalog` to inspect the deployed schemas, timeouts, output limits and risks. A tenant administrator registers a version with `POST /tools` and can disable it with `PATCH /tools/{id}` and `{"enabled":false}`. Grant the registered ID when publishing an agent version. The worker advertises only enabled, recognized, granted versions to the model.
 
 Network tools resolve the fixed hostname, validate every address, connect to a validated public address and verify TLS against the original name. They reject redirects and encoded responses. A transient network failure allows one scheduled retry with a fresh authorization check. The controlled database exposes a named parameterized lookup and ships independently of tenant data.
 
