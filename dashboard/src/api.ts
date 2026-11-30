@@ -45,6 +45,8 @@ export interface Run {
   output: unknown;
   failure_reason: string | null;
   retry_at: string | null;
+  agent_id?: string | null;
+  agent_name?: string | null;
 }
 export interface Usage {
   input_tokens: number;
@@ -163,6 +165,15 @@ export const time = (v: string) =>
     minute: "2-digit",
   });
 export const number = (n: number) => n.toLocaleString();
+/** Elapsed time between two timestamps, compact: 850 ms, 4.2 s, 3 min 12 s, 2 h 5 min. */
+export function duration(from: string, to: string) {
+  const ms = Math.max(0, Date.parse(to) - Date.parse(from));
+  if (ms < 1000) return ms + " ms";
+  const s = ms / 1000;
+  if (s < 60) return s.toFixed(1) + " s";
+  if (s < 3600) return Math.floor(s / 60) + " min " + Math.round(s % 60) + " s";
+  return Math.floor(s / 3600) + " h " + Math.round((s % 3600) / 60) + " min";
+}
 export const money = (v: string | number) =>
   Number(v).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 8 });
 export function navigate(path: string) {

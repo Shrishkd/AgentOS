@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Inbox, RefreshCw } from "lucide-react";
-import { short, time, type Run } from "./api";
+import { TERMINAL, duration, short, time, type Run } from "./api";
 
 export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
@@ -111,7 +111,7 @@ export function Table({
 export function RunTable({ runs }: { runs: Run[] }) {
   return (
     <Table
-      headers={["Execution", "State", "Version ID", "Started"]}
+      headers={["Execution", "Agent", "State", "Duration", "Started"]}
       empty="No runs match this view."
       rows={runs.map((r) => ({
         key: r.id,
@@ -119,8 +119,16 @@ export function RunTable({ runs }: { runs: Run[] }) {
           <a className="mono" href={"/runs/" + r.id} title={r.id}>
             {short(r.id)}
           </a>,
+          r.agent_id ? (
+            <span className="cell-stack">
+              <a href={"/agents/" + r.agent_id}>{r.agent_name}</a>
+              <small title={r.agent_version_id}>version {short(r.agent_version_id)}</small>
+            </span>
+          ) : (
+            <code title={r.agent_version_id}>{short(r.agent_version_id)}</code>
+          ),
           <Status value={r.status} />,
-          <code title={r.agent_version_id}>{short(r.agent_version_id)}</code>,
+          TERMINAL.includes(r.status) ? duration(r.created_at, r.updated_at) : "—",
           time(r.created_at),
         ],
       }))}
