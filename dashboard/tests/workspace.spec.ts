@@ -12,6 +12,7 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await page.getByLabel("Access token").fill(process.env.AGENTOS_DASHBOARD_TOKEN!);
   await page.getByRole("button", { name: "Connect workspace" }).click();
   await expect(page.getByText("No runs match this view.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Getting started" })).toContainText("Install a tool");
   const nav = page.getByRole("navigation", { name: "Workspace" });
   await nav.getByRole("link", { name: "Agents", exact: true }).click();
   await page.getByRole("button", { name: "Create agent" }).click();
@@ -71,6 +72,7 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await page.getByLabel("Run ID or agent name").fill("Workspace smoke");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByRole("link", { name: id.slice(0, 8) })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: id.slice(0, 8) })).toContainText("Workspace smoke agent");
   await nav.getByRole("link", { name: "Tools", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Tool catalog" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "calculator" })).toBeVisible();
@@ -98,6 +100,10 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   }
   await expect(page.getByRole("cell", { name: "deterministic", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Workspace smoke agent" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Runs per UTC day by outcome" })).toBeVisible();
+  await page.getByText("Show as table").click();
+  const today = new Date().toISOString().slice(0, 10);
+  await expect(page.getByRole("row", { name: today + " 1 1 0 0" })).toBeVisible();
   await page.getByLabel("Period").selectOption("30");
   await expect(page.getByRole("cell", { name: "deterministic", exact: true })).toBeVisible();
   await nav.getByRole("link", { name: "Settings" }).click();
