@@ -38,24 +38,13 @@ Set the base URL and exact model name in the root `.env`. Workers append `/chat/
 | Worker setting | Effect |
 | --- | --- |
 | AGENTOS_MODEL_BASE_URL / AGENTOS_REMOTE_MODEL | Set both to enable remote inference. A worker claims remote runs for this exact model. Other models remain queued until a matching worker starts. Both settings default to empty. |
-| AGENTOS_MODEL_API_KEY_FILE | Optional worker-local file containing a bearer credential. A credentialed endpoint requires HTTPS. |
+| AGENTOS_MODEL_KEY_PATH | Optional host file containing the model server's API key, kept outside the repository. Compose mounts it into workers only, and they send it as a bearer token. A credentialed endpoint requires HTTPS. Workers read the file through AGENTOS_MODEL_API_KEY_FILE, which Compose sets for you. |
 | AGENTOS_MODEL_TIMEOUT_SECONDS | Whole-request HTTP timeout, also bounded by the run deadline. Default 20 seconds. |
 | AGENTOS_MODEL_OUTPUT_CAP | Maximum completion tokens requested per invocation. Default 512. The remaining run budget can reduce it. |
 | AGENTOS_MODEL_TOKEN_PARAMETER | Request field that carries the output cap: `max_completion_tokens` (default, required by OpenAI reasoning models) or `max_tokens`. Ollama ignores `max_completion_tokens`, so set `max_tokens` for Ollama. An uncapped reply that exceeds its reservation fails the run with `provider_usage_overrun`. |
 | AGENTOS_MODEL_INPUT_USD_PER_MILLION / AGENTOS_MODEL_OUTPUT_USD_PER_MILLION | Operator-supplied input and output prices per million tokens. A remote run with a monetary limit requires both. Unpriced calls report unknown cost. Mock pricing is zero. |
 
-For a credentialed endpoint, add the following to a local Compose override and set `AGENTOS_MODEL_KEY_PATH` to the host key file. Keep that file outside the repository.
-
-```yaml
-services:
-  worker:
-    secrets: [model_api_key]
-    environment:
-      AGENTOS_MODEL_API_KEY_FILE: /run/secrets/model_api_key
-secrets:
-  model_api_key:
-    file: ${AGENTOS_MODEL_KEY_PATH}
-```
+For a hosted endpoint that needs an API key, save the key in a file outside the repository and set `AGENTOS_MODEL_KEY_PATH` to that file in the root `.env`. Never put the key itself in `.env` or in the repository. Production deployments keep the key in their secret directory instead. [Production](production.md)
 
 Recreate the workers with `docker compose up -d --build --scale worker=2 worker`. Publish a version with provider `openai-compatible` and the configured model. The endpoint receives the pinned instructions and JSON input. Tool-enabled runs use native function calls, call IDs and tool-result messages. The adapter sends the output cap in the configured token field and requires reported prompt and completion usage. Each turn accepts one final text answer, or as many function proposals as the version allows (see below). The Phase 4 tool counts up to 8,192 Unicode code points and requires an enabled, explicitly granted tenant tool version.
 
@@ -110,6 +99,25 @@ Invoke-RestMethod -Uri "$url/steps" -Headers $headers | ConvertTo-Json -Depth 6
 ```
 
 Refresh the last three commands after the run finishes. A successful tool check has a model proposal with `text = "strawberry"`, a completed tool step with `length = 10`, and a final model answer of `10`. Both model invocations should have reported token counts. A model can also answer directly, so inspect the middle step when verifying tool use.
+
+### Use gpt-oss on Groq
+
+[Groq](https://console.groq.com) serves `openai/gpt-oss-120b` and the faster `openai/gpt-oss-20b` through an OpenAI-compatible API, so no local GPU is needed. Create an API key in the Groq console and save it in a file outside the repository, for example `C:\Users\you\.agentos\groq-api-key.txt`. Then set the root `.env`:
+
+```sh
+AGENTOS_MODEL_BASE_URL=https://api.groq.com/openai/v1
+AGENTOS_REMOTE_MODEL=openai/gpt-oss-120b
+AGENTOS_MODEL_KEY_PATH=C:/Users/you/.agentos/groq-api-key.txt
+AGENTOS_MODEL_TIMEOUT_SECONDS=60
+AGENTOS_MODEL_OUTPUT_CAP=2048
+```
+
+- **Token parameter.** Leave `AGENTOS_MODEL_TOKEN_PARAMETER` unset. Groq accepts the default `max_completion_tokens`.
+- **Output cap.** gpt-oss reasons before it answers, and the reasoning counts as output tokens. The default cap of 512 can end a run with `output_limit_exceeded`. Groq returns the reasoning in a separate field, which AgentOS does not store.
+- **Rate limits.** Groq's free tier limits requests per day and tokens per minute. AgentOS retries a 429 reply after its `Retry-After` delay, up to three invocations per step. Keep the output cap modest so that requests fit the per-minute budget.
+- **Cost.** To see estimated costs, set `AGENTOS_MODEL_INPUT_USD_PER_MILLION` and `AGENTOS_MODEL_OUTPUT_USD_PER_MILLION` from Groq's pricing page.
+
+Start the stack and run `python scripts/demo.py`. It adds a "Demo assistant (openai/gpt-oss-120b)" agent that uses the calculator, `text_length`, `current_time` and, when its host is allowed, `weather_now`.
 
 ## Several tool calls in one turn
 

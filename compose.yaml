@@ -169,6 +169,9 @@ services:
       AGENTOS_MODEL_INPUT_USD_PER_MILLION: ${AGENTOS_MODEL_INPUT_USD_PER_MILLION:-}
       AGENTOS_MODEL_OUTPUT_USD_PER_MILLION: ${AGENTOS_MODEL_OUTPUT_USD_PER_MILLION:-}
       AGENTOS_TOOL_HOSTS: ${AGENTOS_TOOL_HOSTS-api.open-meteo.com}
+      # Set only when AGENTOS_MODEL_KEY_PATH names a key file, so keyless servers such as Ollama still work.
+      AGENTOS_MODEL_API_KEY_FILE: ${AGENTOS_MODEL_KEY_PATH:+/run/secrets/model_api_key}
+    secrets: [model_api_key]
     volumes:
       - worker-secret:/secrets/runtime:ro
     healthcheck:
@@ -198,6 +201,11 @@ services:
     healthcheck:
       <<: *probe
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+
+secrets:
+  # A host file holding the model server's API key, kept outside the repository. Only workers read it.
+  model_api_key:
+    file: ${AGENTOS_MODEL_KEY_PATH:-./infra/model/no-key}
 
 volumes:
   pg-data:
