@@ -1,18 +1,20 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy import text
 
 from .access import Access
+from .config import tool_hosts
 from .contracts import InputModel
 from .domain import DomainError, State
+from .http_tools import HttpToolInput
 from .lifecycle import RUNS, transition
 from .providers import compact
 from .queries import Cursor, Limit, one, page
-from .tool_catalog import CATALOG
+from .tool_catalog import CATALOG, http_tool
 
 router = APIRouter(prefix="/v1/tenants/{tenant_id}", tags=["Tools and approvals"])
 APPROVALS = """SELECT t.id,t.run_id,t.step_id,t.tool_version_id,t.tool_name,t.arguments,t.action_digest,t.risk,
@@ -66,6 +68,43 @@ async def register(body: Registration, access: Access):
     if inserted:
         await access.audit("tool.registered", inserted)
     return row
+
+
+@router.get("/tools/http-hosts")
+async def http_hosts(access: Access):
+    """Hosts this deployment lets workspace HTTP tools call, from AGENTOS_TOOL_HOSTS."""
+    return {"hosts": sorted(tool_hosts())}
+
+
+@router.post("/tools/http", status_code=201)
+async def define(body: HttpToolInput, access: Access, response: Response):
+    """Save an HTTP tool definition as the next immutable version of its name."""
+    administrator(access)
+    if body.name in CATALOG:
+        raise DomainError(409, "tool_name_reserved", "A built-in tool uses this name. Choose another name.")
+    if body.host not in tool_hosts():
+        raise DomainError(422, "tool_host_not_allowed", f"{body.host} is not an allowed tool host. "
+                          "The operator lists allowed hosts in AGENTOS_TOOL_HOSTS.")
+    definition = http_tool(body).metadata()
+    # Versions of one name are numbered in order, even when two administrators save at once.
+    await access.db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
+                            {"key": f"tool:{access.tenant}:{body.name}"})
+    latest = (await access.db.execute(text("""SELECT id,version,definition FROM tool_registry
+        WHERE tenant_id=:tenant AND name=:name ORDER BY version DESC LIMIT 1"""),
+        {"tenant": access.tenant, "name": body.name})).mappings().first()
+    if latest is not None and latest["definition"].get("implementation") != "http_v1":
+        raise DomainError(409, "tool_name_reserved", "Another kind of tool uses this name. Choose another name.")
+    if latest is not None and latest["definition"] == definition:
+        response.status_code = 200
+        tool_id = latest["id"]
+    else:
+        tool_id = await access.db.scalar(text("""INSERT INTO tool_registry(tenant_id,name,version,definition)
+            VALUES (:tenant,:name,:version,CAST(:definition AS jsonb)) RETURNING id"""),
+            {"tenant": access.tenant, "name": body.name, "version": latest["version"] + 1 if latest else 1,
+             "definition": compact(definition)})
+        await access.audit("tool.defined", tool_id)
+    return await one(access, """SELECT id,name,version,enabled,definition,created_at FROM tool_registry
+        WHERE tenant_id=:tenant AND id=:id""", id=tool_id)
 
 
 @router.patch("/tools/{tool_id}")

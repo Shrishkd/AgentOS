@@ -44,11 +44,14 @@ async def create_version(agent_id: UUID, body: VersionInput, access: Access):
     # Updating the parent serializes version number allocation across processes.
     await one(access, "UPDATE agents SET updated_at=clock_timestamp() WHERE tenant_id=:tenant AND id=:id RETURNING id", id=agent_id)
     if body.tool_version_ids:
-        count = await access.db.scalar(text("""SELECT count(*) FROM tool_registry
+        names = (await access.db.scalars(text("""SELECT name FROM tool_registry
             WHERE tenant_id=:tenant AND enabled AND id=ANY(CAST(:tools AS uuid[]))"""),
-            {"tenant": access.tenant, "tools": body.tool_version_ids})
-        if count != len(body.tool_version_ids):
+            {"tenant": access.tenant, "tools": body.tool_version_ids})).all()
+        if len(names) != len(body.tool_version_ids):
             raise DomainError(422, "invalid_tool_grant", "Each grant must reference an enabled tenant tool version.")
+        if len(set(names)) != len(names):
+            # The model calls tools by name, so one name must mean one pinned definition.
+            raise DomainError(422, "invalid_tool_grant", "Grant at most one version of each tool.")
     version = await access.db.scalar(text("""INSERT INTO agent_versions
         (tenant_id,agent_id,number,instructions,provider,model,limits)
         SELECT :tenant,:agent,coalesce(max(number),0)+1,:instructions,:provider,:model,CAST(:limits AS jsonb)
