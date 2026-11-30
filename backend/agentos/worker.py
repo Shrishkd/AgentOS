@@ -8,6 +8,7 @@ import httpx
 from nats.errors import TimeoutError as FetchTimeout
 
 from . import probe
+from .config import tool_hosts
 from .runtime import CONSUMER, STREAM, log_error, pause, serve
 from .scheduler import Claim, ClaimOutcome, LeaseLost, RetryScheduled, RunInterrupted, Scheduler
 from .model_engine import ModelEngine
@@ -112,6 +113,7 @@ async def slot(nc, scheduler, worker, stop, models):
 
 
 async def worker_loop(cfg, engine, nc, stop):
+    tool_hosts()  # Validate the egress allow-list before claiming work.
     serve_metrics(cfg.metrics_port)
     scheduler = Scheduler(engine, cfg.lease_seconds, cfg.remote_model or None)
     headers = {}

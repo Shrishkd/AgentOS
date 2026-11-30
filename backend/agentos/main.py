@@ -13,7 +13,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from .config import Settings
+from .config import Settings, tool_hosts
 from .telemetry import tracing
 from .observability import router as observability
 from .workspace import router as workspace
@@ -47,6 +47,8 @@ async def warm_connections(engine, timeout):
 
 
 def create_app(settings: Settings) -> FastAPI:
+    tool_hosts()  # A malformed AGENTOS_TOOL_HOSTS stops startup instead of failing requests later.
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine = create_async_engine(settings.database_url(), pool_pre_ping=True, pool_size=API_POOL_SIZE, max_overflow=0)
@@ -79,8 +81,13 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError):
-        fields = ["/".join(str(part) for part in err["loc"]) for err in exc.errors()[:8]]
-        return await domain_error(request, DomainError(422, "invalid_request", "Invalid input in " + ", ".join(fields)))
+        errors = exc.errors()[:8]
+        fields = ["/".join(str(part) for part in err["loc"]) for err in errors]
+        # Our validators phrase their ValueErrors for people, such as "Parameter names must be unique".
+        reasons = dict.fromkeys(err["msg"].removeprefix("Value error, ") for err in errors
+                                if err["type"] == "value_error")
+        message = "Invalid input in " + ", ".join(fields) + (". " + "; ".join(reasons) + "." if reasons else "")
+        return await domain_error(request, DomainError(422, "invalid_request", message))
 
     @app.middleware("http")
     async def request_log(request: Request, call_next):

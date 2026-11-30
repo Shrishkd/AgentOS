@@ -81,3 +81,32 @@ def test_internal_error_is_correlated_and_redacted(settings, caplog):
     assert response.status_code == 500
     assert response.json()["error"]["request_id"] == response.headers["X-Request-ID"]
     assert "private-sentinel" not in response.text + caplog.text
+
+
+def test_validation_errors_name_the_field_and_the_validator_reason(settings):
+    from pydantic import Field, model_validator
+    from agentos.contracts import InputModel
+
+    class Order(InputModel):
+        item: str = Field(min_length=1)
+        gift: bool = False
+        note: str = ""
+
+        @model_validator(mode="after")
+        def gift_note(self):
+            if self.gift and not self.note:
+                raise ValueError("A gift order needs a note")
+            return self
+
+    app = create_app(settings)
+
+    @app.post("/test-validate")
+    def validate(body: Order):
+        return {}
+
+    with TestClient(app) as client:
+        reasoned = client.post("/test-validate", json={"item": "book", "gift": True})
+        typed = client.post("/test-validate", json={"item": "", "gift": "maybe"})
+    assert reasoned.status_code == typed.status_code == 422
+    assert reasoned.json()["error"]["message"] == "Invalid input in body. A gift order needs a note."
+    assert typed.json()["error"]["message"] == "Invalid input in body/item, body/gift"
