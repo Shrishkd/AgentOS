@@ -88,26 +88,43 @@ async def define(body: HttpToolInput, access: Access, response: Response):
     if body.auth is not None and not await access.db.scalar(text("""SELECT EXISTS(SELECT FROM workspace_secrets
             WHERE tenant_id=:tenant AND name=:name)"""), {"tenant": access.tenant, "name": body.auth.secret}):
         raise DomainError(422, "unknown_secret", f"No workspace secret is named {body.auth.secret}. Create it first.")
-    definition = http_tool(body).metadata()
+    row, created = await save_version(access, body.name, http_tool(body).metadata())
+    response.status_code = 201 if created else 200
+    return row
+
+
+def same_source(old: dict, new: dict) -> bool:
+    """A name keeps its kind, and an imported MCP tool name keeps its server and remote tool."""
+    if old.get("implementation") != new["implementation"]:
+        return False
+    if new["implementation"] == "mcp_v1":
+        before, after = old.get("mcp") or {}, new["mcp"]
+        return (before.get("server"), before.get("tool")) == (after["server"], after["tool"])
+    return True
+
+
+async def save_version(access, name: str, definition: dict) -> tuple[dict, bool]:
+    """Save a definition as the next immutable version of name. An unchanged one returns the latest version."""
     # Versions of one name are numbered in order, even when two administrators save at once.
     await access.db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
-                            {"key": f"tool:{access.tenant}:{body.name}"})
+                            {"key": f"tool:{access.tenant}:{name}"})
     latest = (await access.db.execute(text("""SELECT id,version,definition FROM tool_registry
         WHERE tenant_id=:tenant AND name=:name ORDER BY version DESC LIMIT 1"""),
-        {"tenant": access.tenant, "name": body.name})).mappings().first()
-    if latest is not None and latest["definition"].get("implementation") != "http_v1":
-        raise DomainError(409, "tool_name_reserved", "Another kind of tool uses this name. Choose another name.")
-    if latest is not None and latest["definition"] == definition:
-        response.status_code = 200
-        tool_id = latest["id"]
-    else:
+        {"tenant": access.tenant, "name": name})).mappings().first()
+    if latest is not None and not same_source(latest["definition"], definition):
+        raise DomainError(409, "tool_name_reserved", f"Another tool already uses the name {name}.")
+    created = latest is None or latest["definition"] != definition
+    if created:
         tool_id = await access.db.scalar(text("""INSERT INTO tool_registry(tenant_id,name,version,definition)
             VALUES (:tenant,:name,:version,CAST(:definition AS jsonb)) RETURNING id"""),
-            {"tenant": access.tenant, "name": body.name, "version": latest["version"] + 1 if latest else 1,
+            {"tenant": access.tenant, "name": name, "version": latest["version"] + 1 if latest else 1,
              "definition": compact(definition)})
         await access.audit("tool.defined", tool_id)
-    return await one(access, """SELECT id,name,version,enabled,definition,created_at FROM tool_registry
+    else:
+        tool_id = latest["id"]
+    row = await one(access, """SELECT id,name,version,enabled,definition,created_at FROM tool_registry
         WHERE tenant_id=:tenant AND id=:id""", id=tool_id)
+    return row, created
 
 
 @router.patch("/tools/{tool_id}")

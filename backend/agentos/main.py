@@ -26,6 +26,7 @@ from .worker_api import router as workers
 from .model_api import router as model_execution
 from .tools_api import router as tools
 from .secrets_api import router as secrets
+from .mcp_api import router as mcp
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(model_execution)
     app.include_router(tools)
     app.include_router(secrets)
+    app.include_router(mcp)
     app.include_router(observability)
     app.include_router(workspace)
 
