@@ -95,6 +95,18 @@ services:
       - worker-secret:/secrets/worker:ro
       - publisher-secret:/secrets/publisher:ro
 
+  # Workspace secrets are sealed to this key pair. Only the API gets the public key and only
+  # workers get the private key. Later runs keep the existing pair.
+  secret-keys:
+    <<: *backend
+    user: "0:0"
+    network_mode: none
+    command: ["python", "-m", "agentos.vault", "generate",
+              "/private/workspace-secrets.key", "/public/workspace-secrets.pub"]
+    volumes:
+      - secrets-private:/private
+      - secrets-public:/public
+
   migrate:
     <<: *backend
     depends_on:
@@ -111,6 +123,7 @@ services:
     <<: *backend
     depends_on:
       migrate: {condition: service_completed_successfully}
+      secret-keys: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
     environment:
       <<: *db
@@ -127,6 +140,7 @@ services:
     volumes:
       - api-secret:/secrets/api:ro
       - issuer-public:/keys/public:ro
+      - secrets-public:/keys/secrets:ro
     healthcheck:
       <<: *probe
       timeout: 14s
@@ -153,6 +167,7 @@ services:
     stop_grace_period: 20s
     depends_on:
       migrate: {condition: service_completed_successfully}
+      secret-keys: {condition: service_completed_successfully}
       nats: {condition: service_healthy}
     environment:
       <<: *db
@@ -174,6 +189,7 @@ services:
     secrets: [model_api_key]
     volumes:
       - worker-secret:/secrets/runtime:ro
+      - secrets-private:/keys/secrets:ro
     healthcheck:
       <<: *probe
       test: ["CMD", "python", "-m", "agentos.probe", "worker"]
@@ -217,3 +233,5 @@ volumes:
   broker-secret:
   issuer-public:
   issuer-private:
+  secrets-public:
+  secrets-private:

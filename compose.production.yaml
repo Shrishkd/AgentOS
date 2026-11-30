@@ -49,6 +49,16 @@ services:
       - ${AGENTOS_SECRET_DIR:?}/worker/broker:/secrets/worker:ro
       - ${AGENTOS_SECRET_DIR:?}/publisher/broker:/secrets/publisher:ro
       - ./infra/nats/server.conf:/etc/nats/agentos.conf:ro
+  # Production keys are provisioned with the other credentials. This check stops the deployment
+  # if a key is missing, unreadable by the service user, or from a different pair.
+  secret-keys:
+    <<: *app
+    user: "65532:65532"
+    volumes: !override
+      - ${AGENTOS_SECRET_DIR:?}/worker:/private:ro
+      - ${AGENTOS_SECRET_DIR:?}/api:/public:ro
+    command: ["python", "-m", "agentos.vault", "check",
+              "/private/workspace-secrets.key", "/public/workspace-secrets.pub"]
   migrate:
     <<: *app
     networks: [state]
@@ -65,6 +75,7 @@ services:
     volumes:
       - ${AGENTOS_SECRET_DIR:?}/api:/secrets/api:ro
       - ${AGENTOS_SECRET_DIR:?}/identity:/keys/public:ro
+      - ${AGENTOS_SECRET_DIR:?}/api:/keys/secrets:ro
   publisher:
     <<: *app
     networks: [state]
@@ -82,6 +93,7 @@ services:
       AGENTOS_MODEL_API_KEY_FILE: ${AGENTOS_MODEL_API_KEY_FILE:-}
     volumes:
       - ${AGENTOS_SECRET_DIR:?}/worker:/secrets/runtime:ro
+      - ${AGENTOS_SECRET_DIR:?}/worker:/keys/secrets:ro
   operator:
     networks: [state]
     image: ${AGENTOS_BACKEND_IMAGE:?}

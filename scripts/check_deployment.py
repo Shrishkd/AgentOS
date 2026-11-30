@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 import jwt
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import rsa, x25519
 from cryptography.x509.oid import NameOID
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +32,11 @@ def credentials(directory):
     (directory / "alertmanager/alertmanager.yml").write_text(
         "route:\n  receiver: drill\n  group_wait: 0s\nreceivers:\n  - name: drill\n"
         "    webhook_configs:\n      - url: http://receiver:9099/alerts\n")
+    sealing = x25519.X25519PrivateKey.generate()
+    (directory / "worker/workspace-secrets.key").write_bytes(sealing.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    (directory / "api/workspace-secrets.pub").write_bytes(sealing.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     identity = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     (directory / "identity/issuer.pem").write_bytes(identity.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))

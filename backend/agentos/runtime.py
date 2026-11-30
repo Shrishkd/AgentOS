@@ -30,6 +30,8 @@ class RuntimeSettings(DatabaseSettings):
     model_base_url: str = ""
     remote_model: str = ""
     model_api_key_file: Path | None = None
+    # Workers open workspace secrets with this key only while sending the tool call that uses one.
+    secrets_private_key_file: Path = Path("/keys/secrets/workspace-secrets.key")
     model_timeout_seconds: float = Field(default=20, gt=0, le=300)
     model_output_cap: int = Field(default=512, ge=1, le=16384)
     model_token_parameter: TokenParameter = "max_completion_tokens"

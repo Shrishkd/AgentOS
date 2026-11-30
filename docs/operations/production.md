@@ -16,6 +16,16 @@ Under `AGENTOS_SECRET_DIR`, provision the following files. On a Linux host restr
 | `tls/fullchain.pem`, `tls/privkey.pem` | Certificate chain for the gateway hostname and its matching private key |
 | `alertmanager/alertmanager.yml`, `alertmanager/webhook-url` | On-call receiver configuration and its secret HTTPS URL |
 | `worker/model-key` | Optional remote provider key. Set `AGENTOS_MODEL_API_KEY_FILE=/secrets/runtime/model-key` and configure the HTTPS model URL and model name |
+| `worker/workspace-secrets.key`, `api/workspace-secrets.pub` | The X25519 key pair for workspace secrets. Workers open secrets with the private key; the API only seals them with the public key. Deployment stops if the pair is missing, mismatched or unreadable by UID 65532 |
+
+Generate the workspace secret key pair once, with the release image:
+
+```sh
+docker run --rm --user 0 --network none -v "$AGENTOS_SECRET_DIR:/s" agentos-backend:release-1 \
+  python -m agentos.vault generate /s/worker/workspace-secrets.key /s/api/workspace-secrets.pub
+```
+
+Back up the private key with the database backups. Stored secrets can be opened only with the key they were saved under, so a restore without it leaves every secret unreadable. A new key pair has the same effect: the secrets list flags each value saved under an earlier key, and an administrator sets those values again.
 
 Copy the receiver example and populate its URL file using the secret manager. Restrict host ingress to the TLS endpoint and required administrators. The database network is internal. Apply host egress rules to the worker and notification network for the approved destinations. The default bind address is loopback. Point a trusted ingress at it or set the bind address to the host's approved interface. [Receiver template](../../infra/deployment/alertmanager.example.yml)
 

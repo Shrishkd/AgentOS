@@ -68,6 +68,8 @@ class Settings(DatabaseSettings):
     token_issuer: str = "urn:agentos:local"
     token_audience: str = "agentos-api"
     token_public_key_file: Path = Path("/keys/public/issuer.pem")
+    # The API seals workspace secrets to the workers' public key and can never open them.
+    secrets_public_key_file: Path = Path("/keys/secrets/workspace-secrets.pub")
     redis_url: SecretStr
     health_timeout_seconds: float = Field(default=2, gt=0, le=10)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
