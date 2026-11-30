@@ -6,7 +6,7 @@ from time import monotonic
 from sqlalchemy import text
 
 from . import checkpoints, tool_gateway
-from .tool_catalog import CATALOG, granted
+from .tool_catalog import Tool, granted
 from .telemetry import execution_span, failed
 from opentelemetry import trace
 from .providers import (
@@ -17,6 +17,16 @@ from .scheduler import Claim, RetryScheduled, Scheduler
 
 MAX_INVOCATIONS = 3
 NETWORK_TOOLS = {"web_search", "http_get", "wikipedia_summary"}
+
+
+def retryable(tool: Tool) -> bool:
+    """Read-only network calls get one retry after a timeout or an unreachable or busy service."""
+    return tool.name in NETWORK_TOOLS or (tool.http is not None and tool.http.method == "GET")
+
+
+def writes_once(tool: Tool) -> bool:
+    """A workspace POST may change state elsewhere, so it is sent at most once."""
+    return tool.http is not None and tool.http.method == "POST"
 
 
 def calls_per_turn(limits: dict) -> int:
@@ -93,18 +103,21 @@ class ModelEngine:
         """Run one proposed call. continuation is "tool" while later calls of the turn remain."""
         error = None
         async with self.scheduler.progress(claim) as db:
-            versions = await granted(db, claim, action.name)
-            version = versions.get(action.name)
+            grant = (await granted(db, claim, action.name)).get(action.name)
+            version = grant.id if grant else None
             row = await step(db, claim, ordinal, "tool", action.model_dump(), version)
             if row["status"] == "completed":
                 return row["result"]
             try:
-                if version is None or row["tool_version_id"] != version:
+                if grant is None or row["tool_version_id"] != version:
                     raise ModelFailure("tool_not_permitted")
-                tool = CATALOG[action.name]
+                tool = grant.tool
                 args = await tool_gateway.authorize(db, claim, row, tool, action)
                 dispatch = await db.scalar(text("""UPDATE steps SET dispatch_count=dispatch_count+1
                     WHERE id=:id RETURNING dispatch_count"""), {"id": row["id"]})
+                if writes_once(tool) and dispatch > 1:
+                    # An earlier attempt may have reached the service. A write is never sent twice.
+                    raise ModelFailure("tool_outcome_unknown")
                 if tool.name == "save_report":
                     # The protected write, result and checkpoint commit under one run and registry lock.
                     async with asyncio.timeout(tool.timeout):
@@ -120,7 +133,7 @@ class ModelEngine:
         try:
             result = await tool_gateway.read_tool(tool, row["id"], args)
         except ModelFailure as exc:
-            retry = tool.name in NETWORK_TOOLS and dispatch < 2 and exc.code in {
+            retry = retryable(tool) and dispatch < 2 and exc.code in {
                 "tool_timeout", "tool_http_unavailable", "tool_http_busy"}
             async with self.scheduler.progress(claim, retry_delay=1 if retry else None, retry_outcome="tool_retry") as db:
                 await db.execute(text("UPDATE steps SET last_dispatch_error=:code WHERE id=:id"),
@@ -163,7 +176,8 @@ class ModelEngine:
         spec = claim.spec
         prices = Prices(Decimal(0), Decimal(0)) if spec.provider == "mock" else self.remote_prices
         async with self.scheduler.progress(claim) as db:
-            tools = [CATALOG[name].function() for name in sorted(await granted(db, claim))]
+            grants = await granted(db, claim)
+            tools = [grants[name].tool.function() for name in sorted(grants)]
             row = await step(db, claim, ordinal, "model", {"messages": messages, "tools": tools})
             if row["status"] == "completed":
                 return ACTION.validate_python(row["result"])

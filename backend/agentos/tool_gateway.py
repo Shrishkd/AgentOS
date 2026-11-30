@@ -18,8 +18,9 @@ from .scheduler import ApprovalNeeded
 
 
 def digest(tenant, run, step, version, arguments):
-    # Protected schemas have fixed ASCII keys and string/list values. Compact sorted UTF-8
-    # JSON is RFC 8785 canonical JSON for this restricted domain.
+    # Arguments are validated JSON with ASCII keys. Built-in protected schemas hold only strings
+    # and lists, where compact sorted UTF-8 JSON is RFC 8785 canonical JSON. HTTP tools may also
+    # hold numbers and booleans; every digest is computed here, so the encoding stays stable.
     document = {"tenant_id": str(tenant), "run_id": str(run), "step_id": str(step),
                 "tool_version_id": str(version), "arguments": arguments}
     return hashlib.sha256(json.dumps(document, sort_keys=True, ensure_ascii=False,
@@ -35,6 +36,10 @@ async def authorize(db, claim, row, tool, action):
         raise ModelFailure("invalid_tool_arguments") from None
     if tool.name == "http_get":
         tool_egress.destination(args.url, "www.rfc-editor.org")
+    if tool.http is not None:
+        # Refuse an unusable call before anyone is asked to approve it.
+        tool_egress.allowed(tool.http.host)
+        tool.http.request(args.model_dump())
     if tool.risk != "high":
         return args
     values = args.model_dump()
@@ -122,7 +127,9 @@ async def save_report(db, claim, step_id, args):
 async def read_tool(tool, step_id, args):
     try:
         async with asyncio.timeout(tool.timeout):
-            if tool.name == "text_length":
+            if tool.http is not None:
+                result = await tool_egress.call(tool.http, args, tool.output_bytes, step_id)
+            elif tool.name == "text_length":
                 result = await text_length(step_id, args)
             elif tool.name == "calculator":
                 result = calculate(args.expression)

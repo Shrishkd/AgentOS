@@ -1,11 +1,13 @@
-"""Only code-deployed tool versions can be enabled in the tenant registry."""
+"""Tools a version can run: code-deployed tools from the catalog, and HTTP tools a workspace defines."""
 from dataclasses import dataclass
 from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 from sqlalchemy import text
 
 from .contracts import InputModel
+from .http_tools import HttpToolInput
 from .providers import TEXT_TOOL, TOOL_DEFINITION, TextArgs
 
 
@@ -47,12 +49,23 @@ class Tool:
     risk: str = "low"
     timeout: int = 2
     output_bytes: int = 16384
+    http: HttpToolInput | None = None
 
     def metadata(self):
-        return {"description": self.description, "input_schema": self.inputs.model_json_schema(),
-                "implementation": self.name + "_v1", "risk": self.risk, "timeout_seconds": self.timeout,
+        if self.http is None:
+            implementation = self.name + "_v1"
+            idempotency = "step_key" if self.name == "save_report" else "read_only"
+        else:
+            implementation = "http_v1"
+            idempotency = "read_only" if self.http.method == "GET" else "at_most_once"
+        data = {"description": self.description, "input_schema": self.inputs.model_json_schema(),
+                "implementation": implementation, "risk": self.risk, "timeout_seconds": self.timeout,
                 "max_output_bytes": self.output_bytes, "permission": self.name + ":execute",
-                "idempotency": "step_key" if self.name == "save_report" else "read_only"}
+                "idempotency": idempotency}
+        if self.http is not None:
+            data["http"] = {"method": self.http.method, "url": self.http.url,
+                            "parameters": [p.model_dump() for p in self.http.parameters]}
+        return data
 
     def matches(self, definition):
         return definition == self.metadata() or (self.name == "text_length" and definition == TOOL_DEFINITION)
@@ -76,11 +89,49 @@ CATALOG = {tool.name: tool for tool in (
 )}
 
 
-async def granted(db, claim, name=None):
-    query = """SELECT t.id,t.name,t.definition FROM tool_registry t JOIN version_tools g
+def http_tool(spec: HttpToolInput) -> Tool:
+    return Tool(spec.name, spec.description, spec.arguments(), spec.risk, spec.timeout_seconds,
+                spec.max_output_bytes, spec)
+
+
+def from_definition(name: str, version: int, definition) -> Tool | None:
+    """The tool a registry row describes, or None when it cannot run."""
+    if name in CATALOG:
+        tool = CATALOG[name]
+        return tool if version == 1 and tool.matches(definition) else None
+    if not isinstance(definition, dict) or definition.get("implementation") != "http_v1":
+        return None
+    try:
+        spec = HttpToolInput.model_validate({
+            **definition["http"], "name": name, "description": definition["description"],
+            "requires_approval": definition["risk"] == "high", "timeout_seconds": definition["timeout_seconds"],
+            "max_output_bytes": definition["max_output_bytes"]})
+    except (KeyError, TypeError, ValidationError):
+        return None
+    return http_tool(spec)
+
+
+@dataclass(frozen=True)
+class Grant:
+    id: UUID
+    tool: Tool
+
+
+async def granted(db, claim, name=None) -> dict[str, Grant]:
+    query = """SELECT t.id,t.name,t.version,t.definition FROM tool_registry t JOIN version_tools g
         ON g.tenant_id=t.tenant_id AND g.tool_version_id=t.id WHERE t.tenant_id=:tenant AND
-        g.agent_version_id=:version AND t.enabled AND t.version=1"""
+        g.agent_version_id=:version AND t.enabled"""
     if name is not None:
         query += " AND t.name=:name FOR SHARE OF t"
     rows = (await db.execute(text(query), {"tenant": claim.tenant, "version": claim.spec.version, "name": name})).mappings()
-    return {r["name"]: r["id"] for r in rows if r["name"] in CATALOG and CATALOG[r["name"]].matches(r["definition"])}
+    grants, seen = {}, set()
+    for r in rows:
+        if r["name"] in seen:
+            # Two granted versions of one name are ambiguous, so neither runs.
+            grants.pop(r["name"], None)
+            continue
+        seen.add(r["name"])
+        tool = from_definition(r["name"], r["version"], r["definition"])
+        if tool is not None:
+            grants[r["name"]] = Grant(r["id"], tool)
+    return grants
