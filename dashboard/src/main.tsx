@@ -26,6 +26,7 @@ import { loadHealth } from "./health";
 import { Agents, AgentDetail } from "./Agents";
 import { Runs, RunDetail } from "./Runs";
 import { Analytics, Overview, Workers } from "./Operations";
+import { BudgetBanner } from "./Budget";
 import { Tools } from "./Tools";
 import { Webhooks } from "./Webhooks";
 import { navigate, request, tokenSecondsLeft, useResource, type Session, type Workspace } from "./api";
@@ -405,6 +406,7 @@ function App() {
             </button>
           </div>
         )}
+        {session && <BudgetBanner s={session} />}
         <section className="content" key={(session?.key ?? "guest") + path}>
           {page}
         </section>

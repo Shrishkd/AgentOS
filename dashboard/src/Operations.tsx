@@ -17,6 +17,7 @@ import {
   type Tool,
   type Usage,
 } from "./api";
+import { BudgetLine, BudgetPanel } from "./Budget";
 import { RunVolumeChart, TrendColumns, fillDays, type DayVolume } from "./charts";
 import { Heading, More, Panel, ResultState, RunTable, Status, Table } from "./ui";
 
@@ -207,6 +208,7 @@ export function Overview({ session: s }: { session: Session }) {
           )}
         </Panel>
         <Panel title="Model usage" action={<a href="/analytics">View analytics</a>}>
+          <BudgetLine s={s} />
           <ResultState query={usage} />
           {usage.data && (
             <>
@@ -300,7 +302,10 @@ export function Analytics({ session: s }: { session: Session }) {
   const max = Math.max(1, ...(d?.days.map((r) => r.runs) ?? []));
   return (
     <>
-      <Heading title="Usage & analytics">
+      <Heading title="Usage & analytics" />
+      <BudgetPanel s={s} />
+      {/* The period scopes everything below it. The budget above always covers the current UTC month. */}
+      <div className="filter-row">
         <label className="inline-label">
           Period
           <select value={period} onChange={(e) => setPeriod(Number(e.target.value))}>
@@ -311,7 +316,7 @@ export function Analytics({ session: s }: { session: Session }) {
             ))}
           </select>
         </label>
-      </Heading>
+      </div>
       <ResultState query={q} />
       {d && (
         <>

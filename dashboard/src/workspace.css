@@ -1141,6 +1141,9 @@ td summary {
   margin: 0;
   padding: 16px 20px 18px;
   display: grid;
+  /* The SVG keeps its measured width until the plot is measured again, so the column must be free to
+     shrink first. Otherwise a narrowed window keeps the old width and scrolls sideways. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .chart-legend {
@@ -1668,4 +1671,291 @@ td summary {
 .deliveries td {
   overflow-wrap: normal;
   white-space: nowrap;
+}
+
+/* Workspace budget ------------------------------------------------------------ */
+/* A meter's fill carries the budget's state and its track is a lighter step of the same color.
+   Each fill measured at least 3:1 against its track and the surface in both themes. The state is also
+   written next to the meter, with an icon, so color never carries it alone. */
+:root {
+  --meter-ok: var(--accent);
+  --meter-ok-track: #dcefe3;
+  --meter-warn: #b35c00;
+  --meter-warn-track: #fbe9d6;
+  --meter-over: #c43c37;
+  --meter-over-track: #f8dedc;
+}
+:root[data-theme="dark"] {
+  --meter-ok-track: #2a4535;
+  --meter-warn: #f0a548;
+  --meter-warn-track: #4a3a24;
+  --meter-over: #f07a72;
+  --meter-over-track: #4d2c2a;
+}
+.budget-panel {
+  margin-bottom: 18px;
+}
+.budget-pending {
+  min-height: 140px;
+}
+.budget-body {
+  display: grid;
+  /* A chart's SVG keeps its measured width until it is measured again, so let the column shrink first. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px 20px 18px;
+}
+.budget-body > .chart {
+  padding: 4px 0 0;
+}
+.budget-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+.budget-figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  color: var(--muted);
+}
+.budget-figure strong {
+  color: var(--ink);
+  font-size: 2.4rem;
+  font-weight: 620;
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+}
+.budget-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 580;
+}
+.budget-state[data-level="warn"],
+.budget-state[data-level="over"] {
+  color: var(--warn);
+}
+.budget-meter {
+  position: relative;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--meter-ok-track);
+}
+.budget-meter.compact {
+  height: 8px;
+}
+.budget-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--meter-ok);
+}
+.budget-meter[data-level="warn"] {
+  background: var(--meter-warn-track);
+}
+.budget-meter[data-level="warn"] .budget-fill {
+  background: var(--meter-warn);
+}
+.budget-meter[data-level="over"] {
+  background: var(--meter-over-track);
+}
+.budget-meter[data-level="over"] .budget-fill {
+  background: var(--meter-over);
+}
+/* A 2px gap in the surface color marks each alert threshold, across track and fill alike. */
+.budget-notch {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--surface);
+}
+@media (forced-colors: active) {
+  .budget-meter {
+    border: 1px solid CanvasText;
+  }
+  .budget-fill {
+    background: Highlight;
+  }
+  .budget-notch {
+    background: Canvas;
+  }
+}
+.budget-readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+.budget-readings div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.budget-readings dt {
+  color: var(--muted);
+}
+.budget-readings dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.budget-form {
+  margin: 0;
+}
+.budget-limit-field {
+  max-width: 16rem;
+}
+.money-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.money-input input {
+  flex: 1;
+  min-width: 0;
+}
+.threshold-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+.threshold-choice .check-label {
+  margin-top: 0;
+}
+.budget-alerts h3 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  font-weight: 620;
+}
+.budget-alerts ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.budget-alerts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.88rem;
+}
+.budget-alerts li svg {
+  color: var(--muted);
+}
+.budget-alerts small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.budget-line {
+  display: grid;
+  gap: 8px;
+  padding: 16px 20px 2px;
+}
+.budget-line > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.budget-line strong {
+  color: var(--ink);
+  font-size: 1.15rem;
+}
+.budget-line strong small {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.budget-banner a.refresh {
+  margin-left: auto;
+  text-decoration: none;
+  color: var(--ink);
+}
+.filter-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 14px;
+}
+.event-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  flex-basis: 100%;
+}
+.event-group-label {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 620;
+}
+.event-group + .event-group {
+  margin-top: 6px;
+}
+/* Spending through the month: one series, so the title names it and no legend is needed. */
+.spend-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.spend-area {
+  fill: var(--accent);
+  fill-opacity: 0.1;
+}
+.spend-pace {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+.spend-limit {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  opacity: 0.6;
+}
+.spend-dot {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.chart-label {
+  fill: var(--muted);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.chart-value {
+  fill: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+.spend-chart .chart-tooltip span {
+  white-space: nowrap;
+}
+.chart-crosshair {
+  stroke: var(--muted);
+  stroke-width: 1;
+  opacity: 0.5;
+  shape-rendering: crispEdges;
 }

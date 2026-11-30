@@ -124,7 +124,10 @@ const FAILURES: Record<string, string> = {
   deadline_elapsed: "The run reached its time limit. Raise the version's timeout.",
   token_budget_exhausted: "The version's token limit was used up. Raise the token limit.",
   step_limit_exceeded: "The agent needed more model and tool steps than the version allows. Raise the step limit.",
-  pricing_unavailable: "The version has a cost limit, but the worker has no token prices configured.",
+  pricing_unavailable:
+    "The version has a cost limit, or the workspace budget stops spending at its limit, but the worker has no token prices configured.",
+  workspace_budget_exhausted:
+    "The workspace's monthly budget could not cover this model call, and the budget stops spending at its limit. An administrator can raise it under Usage & analytics.",
   provider_timeout: "The model did not answer in time. Raise AGENTOS_MODEL_TIMEOUT_SECONDS for slow local models.",
   provider_unavailable: "The worker could not reach the model server. Check that it is running and reachable from Docker.",
   provider_rate_limited: "The model server kept rate-limiting requests.",
