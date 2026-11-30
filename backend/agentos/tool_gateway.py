@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from . import sample_database, tool_egress, vault
+from . import mcp_client, sample_database, tool_egress, vault
 from .providers import ModelFailure, compact
 from .scheduler import ApprovalNeeded
 
@@ -40,6 +40,9 @@ async def authorize(db, claim, row, tool, action):
         # Refuse an unusable call before anyone is asked to approve it.
         tool_egress.allowed(tool.http.host)
         tool.http.request(args.model_dump())
+    if tool.mcp is not None:
+        tool_egress.allowed(tool.mcp.host)
+        mcp_client.param_headers(tool.inputs.model_json_schema(), args.model_dump())
     if tool.risk != "high":
         return args
     values = args.model_dump()
@@ -64,17 +67,18 @@ async def authorize(db, claim, row, tool, action):
 
 
 async def credential(db, claim, tool, key_file):
-    """Open the workspace secret an HTTP tool sends. The value stays in memory for this call only."""
-    auth = tool.http.auth if tool.http is not None else None
-    if auth is None:
-        return None
+    """Open the workspace secret an HTTP or MCP tool sends. The value stays in memory for this call only."""
+    auth = tool.http.auth if tool.http is not None else tool.mcp.auth if tool.mcp is not None else None
+    return None if auth is None else await open_secret(db, claim.tenant, auth.secret, key_file)
+
+
+async def open_secret(db, tenant, name, key_file) -> str:
     sealed = await db.scalar(text("SELECT ciphertext FROM workspace_secrets WHERE tenant_id=:tenant AND name=:name"),
-                             {"tenant": claim.tenant, "name": auth.secret})
+                             {"tenant": tenant, "name": name})
     if sealed is None:
         raise ModelFailure("tool_secret_missing")
     try:
-        return vault.unseal(vault.private_key(key_file.read_bytes()), bytes(sealed),
-                            vault.context(claim.tenant, auth.secret))
+        return vault.unseal(vault.private_key(key_file.read_bytes()), bytes(sealed), vault.context(tenant, name))
     except (AttributeError, OSError, ValueError):
         raise ModelFailure("tool_secret_unreadable") from None
 
@@ -145,6 +149,9 @@ async def read_tool(tool, step_id, args, credential=None):
         async with asyncio.timeout(tool.timeout):
             if tool.http is not None:
                 result = await tool_egress.call(tool.http, args, tool.output_bytes, step_id, credential)
+            elif tool.mcp is not None:
+                result = await mcp_client.call_tool(tool.mcp, tool.inputs.model_json_schema(), args.model_dump(),
+                                                    tool.output_bytes, tool.timeout, credential)
             elif tool.name == "text_length":
                 result = await text_length(step_id, args)
             elif tool.name == "calculator":

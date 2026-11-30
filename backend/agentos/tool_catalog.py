@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from .contracts import InputModel
 from .http_tools import HttpToolInput
+from .mcp_tools import McpToolSpec, check_schema, schema_model
 from .providers import TEXT_TOOL, TOOL_DEFINITION, TextArgs
 
 
@@ -50,14 +51,18 @@ class Tool:
     timeout: int = 2
     output_bytes: int = 16384
     http: HttpToolInput | None = None
+    mcp: McpToolSpec | None = None
 
     def metadata(self):
-        if self.http is None:
-            implementation = self.name + "_v1"
-            idempotency = "step_key" if self.name == "save_report" else "read_only"
-        else:
+        if self.http is not None:
             implementation = "http_v1"
             idempotency = "read_only" if self.http.method == "GET" else "at_most_once"
+        elif self.mcp is not None:
+            implementation = "mcp_v1"
+            idempotency = "read_only" if self.mcp.read_only else "at_most_once"
+        else:
+            implementation = self.name + "_v1"
+            idempotency = "step_key" if self.name == "save_report" else "read_only"
         data = {"description": self.description, "input_schema": self.inputs.model_json_schema(),
                 "implementation": implementation, "risk": self.risk, "timeout_seconds": self.timeout,
                 "max_output_bytes": self.output_bytes, "permission": self.name + ":execute",
@@ -68,6 +73,8 @@ class Tool:
             if self.http.auth is not None:
                 # Only the secret's name is stored. Definitions without a secret keep their earlier shape.
                 data["http"]["auth"] = self.http.auth.model_dump()
+        if self.mcp is not None:
+            data["mcp"] = self.mcp.dump()
         return data
 
     def matches(self, definition):
@@ -97,11 +104,30 @@ def http_tool(spec: HttpToolInput) -> Tool:
                 spec.max_output_bytes, spec)
 
 
+def mcp_tool(name: str, description: str, schema: dict, spec: McpToolSpec, approval: bool,
+             timeout: int = 30, output_bytes: int = 32768) -> Tool:
+    """A tool imported from an MCP server. Calls that may change something always need approval."""
+    risk = "high" if approval or not spec.read_only else "low"
+    return Tool(name, description, schema_model(name, schema), risk, timeout, output_bytes, mcp=spec)
+
+
 def from_definition(name: str, version: int, definition) -> Tool | None:
     """The tool a registry row describes, or None when it cannot run."""
     if name in CATALOG:
         tool = CATALOG[name]
         return tool if version == 1 and tool.matches(definition) else None
+    if isinstance(definition, dict) and definition.get("implementation") == "mcp_v1":
+        try:
+            spec = McpToolSpec.model_validate(definition["mcp"])
+            timeout, output = definition["timeout_seconds"], definition["max_output_bytes"]
+            if (definition["risk"] not in ("low", "high") or not isinstance(definition["description"], str)
+                    or type(timeout) is not int or not 1 <= timeout <= 60
+                    or type(output) is not int or not 256 <= output <= 65536):
+                return None
+            return mcp_tool(name, definition["description"], check_schema(definition["input_schema"]), spec,
+                            definition["risk"] == "high", timeout, output)
+        except (KeyError, TypeError, ValueError, ValidationError):
+            return None
     if not isinstance(definition, dict) or definition.get("implementation") != "http_v1":
         return None
     try:

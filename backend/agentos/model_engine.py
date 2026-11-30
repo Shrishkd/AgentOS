@@ -22,12 +22,13 @@ NETWORK_TOOLS = {"web_search", "http_get", "wikipedia_summary"}
 
 def retryable(tool: Tool) -> bool:
     """Read-only network calls get one retry after a timeout or an unreachable or busy service."""
-    return tool.name in NETWORK_TOOLS or (tool.http is not None and tool.http.method == "GET")
+    return (tool.name in NETWORK_TOOLS or (tool.http is not None and tool.http.method == "GET")
+            or (tool.mcp is not None and tool.mcp.read_only))
 
 
 def writes_once(tool: Tool) -> bool:
-    """A workspace POST may change state elsewhere, so it is sent at most once."""
-    return tool.http is not None and tool.http.method == "POST"
+    """A workspace POST or an MCP tool that may change something is sent at most once."""
+    return (tool.http is not None and tool.http.method == "POST") or (tool.mcp is not None and not tool.mcp.read_only)
 
 
 def calls_per_turn(limits: dict) -> int:
