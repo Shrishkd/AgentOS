@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentos-cli"
+version = "0.1.0"
+description = "Run AgentOS agents, follow runs, review approvals and receive webhooks from a terminal."
+readme = "README.md"
+requires-python = ">=3.11"
+# The standard library only, so the CLI installs anywhere Python runs.
+dependencies = []
+
+[project.scripts]
+agentos = "agentos_cli.commands:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
