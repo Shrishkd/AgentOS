@@ -14,11 +14,15 @@ def test_real_model_agent_only_for_models_a_healthy_worker_serves():
 
 
 def test_demo_agents_only_use_deployed_tools_and_valid_limits():
-    deployed = {"text_length", "calculator", "inventory_lookup", "web_search", "http_get", "save_report"}
+    deployed = {"text_length", "calculator", "inventory_lookup", "web_search", "http_get", "save_report",
+                "current_time", "wikipedia_summary"}
     for agent in plan([{"provider": "openai-compatible", "model": "m", "workers": 1, "slots": 1}]):
         assert set(agent["version"]["tools"]) <= deployed
         assert agent["runs"] and len(agent["name"]) <= 128
         assert agent["version"]["provider"] != "builtin" or not agent["version"]["tools"]
+        assert 1 <= agent["version"].get("per_turn", 1) <= 8
+        for run in agent["runs"]:
+            assert len(run.get("tool_calls", [])) <= agent["version"].get("per_turn", 1)
 
 
 def test_token_expiry_reads_the_exp_claim():

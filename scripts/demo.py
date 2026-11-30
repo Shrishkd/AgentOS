@@ -32,11 +32,15 @@ AGENTS = [
         "description": "Mock model that calls the tool named in its input. Free and deterministic.",
         "version": {"instructions": "Call the requested tool, then report its result.",
                     "provider": "mock", "model": "deterministic",
-                    "tools": ["text_length", "calculator", "inventory_lookup"]},
+                    "tools": ["text_length", "calculator", "inventory_lookup", "current_time"], "per_turn": 3},
         "runs": [
             {"count_text": "strawberry"},
             {"tool_call": {"name": "calculator", "arguments": {"expression": "17 * (3 + 4)"}}},
             {"tool_call": {"name": "inventory_lookup", "arguments": {"category": "hardware", "limit": 3}}},
+            # One turn, three tools: each call runs as its own checkpointed step.
+            {"tool_calls": [{"name": "calculator", "arguments": {"expression": "12 * 12"}},
+                            {"name": "text_length", "arguments": {"text": "AgentOS"}},
+                            {"name": "current_time", "arguments": {"timezone": "UTC"}}]},
         ],
     },
     {
@@ -63,9 +67,11 @@ def real_model_agent(model: str) -> dict:
         "description": "A real model that decides which granted tool each step needs.",
         "version": {"instructions": ("You are a helpful assistant. Use the granted tools when they help. "
                                      "After a tool responds, answer with the result in one short sentence."),
-                    "provider": "openai-compatible", "model": model, "tools": ["calculator", "text_length"]},
+                    "provider": "openai-compatible", "model": model,
+                    "tools": ["calculator", "text_length", "current_time"], "per_turn": 3},
         "runs": [{"request": "Use the calculator tool to compute 17 * 23."},
-                 {"request": "Use the text_length tool to count the characters in strawberry."}],
+                 {"request": "Use the text_length tool to count the characters in strawberry."},
+                 {"request": "Using the tools, what is the time in Tokyo right now, and what is 12 * 12?"}],
     }
 
 
@@ -174,10 +180,12 @@ def ensure_agent(api: Api, spec: dict, tools: dict[str, str], agents: dict[str, 
     versions = f"/agents/{agent['id']}/versions"
     for version in api.pages(versions):
         if (version["state"] == "PUBLISHED" and version["provider"] == wanted["provider"]
-                and version["model"] == wanted["model"] and sorted(version["tool_version_ids"]) == grants):
+                and version["model"] == wanted["model"] and sorted(version["tool_version_ids"]) == grants
+                and version["limits"].get("max_tool_calls_per_turn", 1) == wanted.get("per_turn", 1)):
             return agent["id"], version["id"]
     version = api.ok("POST", versions, {"instructions": wanted["instructions"], "provider": wanted["provider"],
-                                        "model": wanted["model"], "limits": LIMITS, "tool_version_ids": grants})
+                                        "model": wanted["model"], "tool_version_ids": grants,
+                                        "limits": {**LIMITS, "max_tool_calls_per_turn": wanted.get("per_turn", 1)}})
     api.ok("POST", f"{versions}/{version['id']}/publish")
     return agent["id"], version["id"]
 
