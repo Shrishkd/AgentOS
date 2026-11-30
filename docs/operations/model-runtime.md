@@ -57,7 +57,7 @@ secrets:
     file: ${AGENTOS_MODEL_KEY_PATH}
 ```
 
-Recreate the workers with `docker compose up -d --build --scale worker=2 worker`. Publish a version with provider `openai-compatible` and the configured model. The endpoint receives the pinned instructions and JSON input. Tool-enabled runs use native function calls, call IDs and tool-result messages. The adapter sends the output cap in the configured token field and requires reported prompt and completion usage. Each turn accepts one final text answer or one function proposal. The Phase 4 tool counts up to 8,192 Unicode code points and requires an enabled, explicitly granted tenant tool version.
+Recreate the workers with `docker compose up -d --build --scale worker=2 worker`. Publish a version with provider `openai-compatible` and the configured model. The endpoint receives the pinned instructions and JSON input. Tool-enabled runs use native function calls, call IDs and tool-result messages. The adapter sends the output cap in the configured token field and requires reported prompt and completion usage. Each turn accepts one final text answer, or as many function proposals as the version allows (see below). The Phase 4 tool counts up to 8,192 Unicode code points and requires an enabled, explicitly granted tenant tool version.
 
 ### Verify a live tool call with Ollama
 
@@ -110,6 +110,14 @@ Invoke-RestMethod -Uri "$url/steps" -Headers $headers | ConvertTo-Json -Depth 6
 ```
 
 Refresh the last three commands after the run finishes. A successful tool check has a model proposal with `text = "strawberry"`, a completed tool step with `length = 10`, and a final model answer of `10`. Both model invocations should have reported token counts. A model can also answer directly, so inspect the middle step when verifying tool use.
+
+## Several tool calls in one turn
+
+A version's `limits.max_tool_calls_per_turn` (1 to 8, default 1) sets how many tool calls the model may propose in one turn. Above 1, the adapter sends `parallel_tool_calls: true`, so the model can, for example, look up the time and run a calculation together. A reply with more calls than the limit fails the run with `too_many_tool_calls`. Versions published before the setting existed keep one call per turn.
+
+Each call runs as its own tool step, in the order the model proposed them, and consumes one step of `max_steps`. Every call gets the same per-call guarantees as a single call: its own permission check, approval, dispatch count, retry and checkpoint. A protected call in the middle of a turn pauses the run without dispatching the calls after it. After the last call commits, the model receives one assistant message with all the calls, followed by one tool message per result.
+
+A crash between two calls of a turn resumes at the next uncommitted call. The checkpoint after each call records whether another call of the turn follows (`next_action` is `tool`) or the model is next (`model`). With the mock provider, submit `{"tool_calls": [{"name": "calculator", "arguments": {"expression": "12 * 12"}}, {"name": "text_length", "arguments": {"text": "AgentOS"}}]}` to a version that allows two or more calls per turn. The run records the model, both tool steps and the final model step, and answers with both results.
 
 ## Limits and failure records
 

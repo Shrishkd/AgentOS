@@ -16,6 +16,12 @@ from .providers import (
 from .scheduler import Claim, RetryScheduled, Scheduler
 
 MAX_INVOCATIONS = 3
+NETWORK_TOOLS = {"web_search", "http_get", "wikipedia_summary"}
+
+
+def calls_per_turn(limits: dict) -> int:
+    """Versions published before the setting existed allow one call per turn."""
+    return limits.get("max_tool_calls_per_turn", 1)
 
 
 def allocation(limits, prompt, used_tokens, spent, prices, cap):
@@ -74,7 +80,8 @@ class ModelEngine:
             else:
                 try:
                     with execution_span("step.tool", ordinal=cursor.ordinal, run_id=str(claim.run)):
-                        result = await self.tool_step(claim, cursor.ordinal, cursor.action)
+                        result = await self.tool_step(claim, cursor.ordinal, cursor.pending_call,
+                                                      cursor.after_pending)
                 except TimeoutError:
                     # Record the failure after the interrupted transaction has rolled back.
                     raise ModelFailure("tool_timeout") from None
@@ -82,7 +89,8 @@ class ModelEngine:
             cursor.ordinal += 1
         return {"answer": cursor.action.answer}
 
-    async def tool_step(self, claim, ordinal, action: ToolCall):
+    async def tool_step(self, claim, ordinal, action: ToolCall, continuation: str = "model"):
+        """Run one proposed call. continuation is "tool" while later calls of the turn remain."""
         error = None
         async with self.scheduler.progress(claim) as db:
             versions = await granted(db, claim, action.name)
@@ -102,7 +110,7 @@ class ModelEngine:
                     async with asyncio.timeout(tool.timeout):
                         result = await tool_gateway.save_report(db, claim, row["id"], args)
                     await close_step(db, row["id"], result)
-                    await checkpoints.save(db, claim, row, "model")
+                    await checkpoints.save(db, claim, row, continuation)
                     return result
             except ModelFailure as exc:
                 error = exc
@@ -112,7 +120,7 @@ class ModelEngine:
         try:
             result = await tool_gateway.read_tool(tool, row["id"], args)
         except ModelFailure as exc:
-            retry = tool.name in {"web_search", "http_get"} and dispatch < 2 and exc.code in {
+            retry = tool.name in NETWORK_TOOLS and dispatch < 2 and exc.code in {
                 "tool_timeout", "tool_http_unavailable", "tool_http_busy"}
             async with self.scheduler.progress(claim, retry_delay=1 if retry else None, retry_outcome="tool_retry") as db:
                 await db.execute(text("UPDATE steps SET last_dispatch_error=:code WHERE id=:id"),
@@ -124,7 +132,7 @@ class ModelEngine:
             raise
         async with self.scheduler.progress(claim) as db:
             await close_step(db, row["id"], result)
-            await checkpoints.save(db, claim, row, "model")
+            await checkpoints.save(db, claim, row, continuation)
         return result
 
     async def reserve(self, db, claim, step_id, prompt, prices):
@@ -173,11 +181,13 @@ class ModelEngine:
         try:
             if deadline <= monotonic():
                 raise ModelFailure("deadline_elapsed", rejected=True)
+            parallel = calls_per_turn(spec.limits)
             async with asyncio.timeout(deadline - monotonic()):
-                reply = await self.adapters[spec.provider].complete(spec.model, messages, tools, cap)
+                reply = await self.adapters[spec.provider].complete(spec.model, messages, tools, cap,
+                                                                    bool(tools) and parallel > 1)
             request_id = reply.request_id
             usage = reply.usage()
-            action = reply.action()
+            action = reply.action(parallel)
             if usage.prompt_tokens > prompt or usage.completion_tokens > cap:
                 raise ModelFailure("provider_usage_overrun")
         except TimeoutError:
