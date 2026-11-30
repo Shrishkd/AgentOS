@@ -3,6 +3,8 @@ import asyncio
 import ipaddress
 import json
 import socket
+from contextlib import asynccontextmanager
+from typing import NamedTuple
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -43,40 +45,77 @@ def only_ok(status):
         raise ModelFailure("tool_http_response")
 
 
-async def exchange(method, url, host, limit, accept=only_ok, content=None, headers=None):
-    """One request to a public address of host. accept(status) runs before the body is read.
+class Exchange(NamedTuple):
+    status: int
+    headers: httpx.Headers
+    text: str
 
-    Returns the status, the content type and the body decoded as UTF-8.
-    """
-    target = destination(url, host)
+    @property
+    def media(self) -> str:
+        return self.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+
+
+class Connection:
+    """Requests to one host over a client pinned to an address checked once for this connection."""
+
+    def __init__(self, client: httpx.AsyncClient, host: str, address: str):
+        self.client, self.host, self.address = client, host, address
+
+    async def send(self, method, url, limit, accept=only_ok, content=None, headers=None, done=None) -> Exchange:
+        """accept(status) runs before the body is read. done(body) may end the read early, as when
+        a server leaves a stream open after the reply the caller needs."""
+        target = destination(url, self.host).copy_with(host=self.address)
+        sent = {"User-Agent": RESEARCH_AGENT, **(headers or {}), "Host": self.host, "Accept-Encoding": "identity"}
+        async with self.client.stream(method, target, content=content, headers=sent,
+                                      extensions={"sni_hostname": self.host}) as reply:
+            accept(reply.status_code)
+            if reply.headers.get("content-encoding", "identity") != "identity":
+                raise ModelFailure("tool_http_response")
+            data = bytearray()
+            async for chunk in reply.aiter_raw(chunk_size=4096):
+                data.extend(chunk)
+                if len(data) > limit:
+                    raise ModelFailure("tool_output_too_large")
+                if done is not None and done(data):
+                    break
+            decoded = data.decode("utf-8")
+            if "\x00" in decoded:
+                raise ModelFailure("tool_http_response")
+            return Exchange(reply.status_code, reply.headers, decoded)
+
+
+@asynccontextmanager
+async def network_failures():
+    """Map transport failures to tool failure codes."""
     try:
-        records = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-        pinned = target.copy_with(host=public_ip(records))
-        sent = {"User-Agent": RESEARCH_AGENT, **(headers or {}), "Host": host, "Accept-Encoding": "identity"}
-        # One connection per invocation prevents reuse across TLS hostnames sharing an IP.
-        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=5) as client:
-            async with client.stream(method, pinned, content=content, headers=sent,
-                                     extensions={"sni_hostname": host}) as reply:
-                accept(reply.status_code)
-                if reply.headers.get("content-encoding", "identity") != "identity":
-                    raise ModelFailure("tool_http_response")
-                data = bytearray()
-                async for chunk in reply.aiter_raw(chunk_size=4096):
-                    data.extend(chunk)
-                    if len(data) > limit:
-                        raise ModelFailure("tool_output_too_large")
-                decoded = data.decode("utf-8")
-                if "\x00" in decoded:
-                    raise ModelFailure("tool_http_response")
-                return reply.status_code, reply.headers.get("content-type", ""), decoded
+        yield
     except (TimeoutError, httpx.TimeoutException):
         raise ModelFailure("tool_timeout") from None
     except (OSError, httpx.RequestError, UnicodeError):
         raise ModelFailure("tool_http_unavailable") from None
 
 
+@asynccontextmanager
+async def pinned(host, timeout=5):
+    """A connection to a validated public address of host, verified by TLS against the name."""
+    async with network_failures():
+        records = await asyncio.get_running_loop().getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        address = public_ip(records)
+        # One client per caller prevents reuse across TLS hostnames sharing an address.
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout) as client:
+            yield Connection(client, host, address)
+
+
+async def exchange(method, url, host, limit, accept=only_ok, content=None, headers=None) -> Exchange:
+    """One request to a public address of host."""
+    destination(url, host)
+    async with pinned(host) as connection:
+        async with network_failures():
+            return await connection.send(method, url, limit, accept, content, headers)
+
+
 async def fetch(url, host, limit):
-    return (await exchange("GET", url, host, limit))[2]
+    return (await exchange("GET", url, host, limit)).text
 
 
 async def search(query):
@@ -166,13 +205,11 @@ async def call(spec, args, limit, key, credential=None):
     if body is not None:
         content = compact(body).encode()
         headers.update({"Content-Type": "application/json", "Idempotency-Key": str(key)})
-    status, kind, text = await exchange(spec.method, url, spec.host, limit, answer_or_client_error, content, headers)
-    if credential:
-        text = text.replace(credential, REDACTED)
-    media = kind.split(";", 1)[0].strip().lower()
-    if media == "application/json" or media.endswith("+json"):
+    reply = await exchange(spec.method, url, spec.host, limit, answer_or_client_error, content, headers)
+    text = reply.text.replace(credential, REDACTED) if credential else reply.text
+    if reply.media == "application/json" or reply.media.endswith("+json"):
         try:
-            return {"status": status, "body": storable(json.loads(text, parse_constant=reject_constant))}
+            return {"status": reply.status, "body": storable(json.loads(text, parse_constant=reject_constant))}
         except (ValueError, RecursionError, UnicodeError):
             raise ModelFailure("tool_http_response") from None
-    return {"status": status, "body": text}
+    return {"status": reply.status, "body": text}
