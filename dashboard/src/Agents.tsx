@@ -158,6 +158,7 @@ function VersionForm({
         max_tokens: Number(f.get("tokens")),
         timeout_seconds: Number(f.get("timeout")),
         max_cost_usd: f.get("cost") ? Number(f.get("cost")) : null,
+        max_tool_calls_per_turn: provider === "builtin" ? 1 : Number(f.get("per_turn") ?? 1),
       },
       tool_version_ids: provider === "builtin" ? [] : f.getAll("tools"),
     };
@@ -235,12 +236,19 @@ function VersionForm({
             Cost limit (USD, optional)
             <input type="number" name="cost" min="0.00000001" max="100000" step="any" />
           </label>
+          {provider !== "builtin" && (
+            <label>
+              Tool calls per turn
+              <input type="number" name="per_turn" min={1} max={8} defaultValue={1} required />
+            </label>
+          )}
         </div>
         {provider !== "builtin" && (
           <fieldset className="choice-group">
             <legend>Tool permissions</legend>
             <p className="hint">
-              The model sees only the tools you grant and decides at each step which one it needs.
+              The model sees only the tools you grant and decides at each step which ones it needs. With more
+              than one tool call per turn it can use several at once; each call still counts as one step.
             </p>
             <ResultState query={tools} />
             {tools.data &&
@@ -296,7 +304,8 @@ function VersionCard({
     action = useAction(),
     submission = useRef({ body: "", key: "" });
   const granted = v.tool_version_ids.map((id) => tools.get(id)?.name ?? short(id));
-  const examples = inputExamples(v.provider, granted);
+  const perTurn = v.limits.max_tool_calls_per_turn ?? 1;
+  const examples = inputExamples(v.provider, granted, perTurn);
   const served = v.provider !== "openai-compatible" || models?.some((m) => m.model === v.model && m.workers > 0);
   function launch(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -336,6 +345,7 @@ function VersionCard({
       <p className="version-summary">
         <span className="badge">{v.provider}</span>
         <span className="badge">{v.model}</span>
+        {perTurn > 1 && <span className="badge">up to {perTurn} tool calls per turn</span>}
         {granted.map((name) => (
           <span className="badge tool" key={name}>
             <Wrench size={12} /> {name}
@@ -355,7 +365,8 @@ function VersionCard({
           <dt>Execution limits</dt>
           <dd>
             {v.limits.max_steps} steps · {v.limits.max_tokens.toLocaleString()} tokens ·{" "}
-            {v.limits.timeout_seconds}s{v.limits.max_cost_usd != null ? " · $" + v.limits.max_cost_usd : ""}
+            {v.limits.timeout_seconds}s{v.limits.max_cost_usd != null ? " · $" + v.limits.max_cost_usd : ""} ·{" "}
+            {perTurn} tool {perTurn === 1 ? "call" : "calls"} per turn
           </dd>
           <dt>Tool grants</dt>
           <dd>

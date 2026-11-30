@@ -24,6 +24,7 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await expect(page.getByRole("heading", { name: "New version" })).toBeVisible();
   await page.getByRole("button", { name: "New version" }).click();
   await expect(page.getByRole("radio", { name: /Mock model/ })).toBeChecked();
+  await expect(page.getByLabel("Tool calls per turn")).toHaveValue("1");
   await page.getByLabel("Instructions").fill("Return the supplied input.");
   await page.getByRole("button", { name: "Save draft version" }).click();
   await page.getByRole("button", { name: "Publish version" }).click();
