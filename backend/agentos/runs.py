@@ -89,6 +89,9 @@ async def submit(body: RunInput, request: Request, response: Response, access: A
                 FROM inserted CROSS JOIN generate_series(1,2) seq
             ), wakeup AS (INSERT INTO outbox_events(tenant_id,run_id,kind)
                 SELECT tenant_id,id,'run.queued' FROM inserted WHERE status='QUEUED'
+            ), deliveries AS (INSERT INTO webhook_deliveries(tenant_id,webhook_id,event,run_id,run_seq)
+                SELECT i.tenant_id,w.id,'run.timed_out',i.id,2 FROM inserted i JOIN webhooks w ON w.tenant_id=i.tenant_id
+                WHERE i.status='TIMED_OUT' AND w.enabled AND 'run.timed_out'=ANY(w.events)
             ) SELECT id,agent_version_id,submitter_id,status,revision,priority,deadline_at,
                 enqueued_at,created_at,updated_at,input,output,failure_reason,retry_at,""" + AGENT.format(run="inserted")
                 + " FROM inserted"),
