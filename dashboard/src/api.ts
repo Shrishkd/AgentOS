@@ -94,6 +94,34 @@ export interface ToolDefinition {
   idempotency?: string;
   input_schema: { properties?: Record<string, SchemaProperty>; required?: string[] };
   http?: { method: "GET" | "POST"; url: string; parameters: HttpParameter[]; auth?: HttpAuth };
+  /** Pinned settings of a tool imported from an MCP server. */
+  mcp?: { server: string; url: string; tool: string; read_only: boolean; era?: string | null; auth?: HttpAuth };
+}
+/** A tool an MCP server listed, as discovery stored it for review. */
+export interface McpDiscoveredTool {
+  name: string | null;
+  title: string | null;
+  description: string;
+  input_schema: ToolDefinition["input_schema"] | null;
+  read_only_hint: boolean;
+  destructive_hint: boolean;
+  /** Why the tool cannot be imported, if it cannot. */
+  problem: string | null;
+}
+export interface McpServer {
+  id: string;
+  name: string;
+  url: string;
+  auth: HttpAuth | null;
+  status: "requested" | "syncing" | "ready" | "failed";
+  requested_at: string;
+  synced_at: string | null;
+  sync_error: string | null;
+  era: "modern" | "legacy" | null;
+  protocol_version: string | null;
+  server_info: { name?: string; version?: string } | null;
+  tools: McpDiscoveredTool[];
+  created_at: string;
 }
 /** A workspace secret's metadata. The API never returns a value. */
 export interface Secret {
@@ -114,6 +142,7 @@ export interface Tool {
   definition?: ToolDefinition;
 }
 export const isHttpTool = (t: Tool) => t.definition?.implementation === "http_v1";
+export const isMcpTool = (t: Tool) => t.definition?.implementation === "mcp_v1";
 /** The newest version of each tool name, in first-seen order. New grants use this one. */
 export function latestTools(tools: Tool[]): Tool[] {
   const latest = new Map<string, Tool>();

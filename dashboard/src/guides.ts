@@ -155,6 +155,12 @@ const FAILURES: Record<string, string> = {
     "The HTTP tool names a workspace secret that does not exist. Add it under Tools, Workspace secrets.",
   tool_secret_unreadable:
     "The worker could not open the tool's secret, for example after the key pair changed. Set its value again.",
+  mcp_unauthorized: "The MCP server refused the credentials. Check the secret and how the server expects it.",
+  mcp_version_unsupported: "The MCP server speaks a protocol version AgentOS does not support.",
+  mcp_protocol_error: "The MCP server replied in a way that does not follow the Model Context Protocol.",
+  mcp_list_failed: "The MCP server returned an error when asked for its tools.",
+  mcp_call_rejected:
+    "The MCP server rejected the call, for example because the tool was removed or its inputs changed. Discover it again.",
   tool_outcome_unknown:
     "A worker stopped after sending a POST but before saving the reply. AgentOS never sends a write twice, so check the service before running it again.",
   tool_storage_unavailable: "The tool's sample database is unavailable.",

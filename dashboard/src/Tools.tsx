@@ -2,6 +2,7 @@ import { Clock, Download, Wrench } from "lucide-react";
 import {
   isAdmin,
   isHttpTool,
+  isMcpTool,
   request,
   usePages,
   useResource,
@@ -11,6 +12,7 @@ import {
   type Tool,
 } from "./api";
 import { HttpTools, Parameters, RiskBadge } from "./HttpTools";
+import { McpServers } from "./McpServers";
 import { WorkspaceSecrets } from "./Secrets";
 import { Heading, More, Panel, ResultState, useAction } from "./ui";
 
@@ -108,6 +110,7 @@ export function Tools({ session: s }: { session: Session }) {
     secrets = usePages<Secret>(s, "/secrets"),
     admin = isAdmin(s);
   const registered = registry.data?.pages.flatMap((p) => p.items) ?? [];
+  const secretNames = secrets.data?.pages.flatMap((p) => p.items.map((secret) => secret.name)) ?? [];
   const installed = new Map(registered.filter((t) => !isHttpTool(t)).map((t) => [t.name, t] as const));
   // Saving, enabling or disabling a tool changes which tools use each secret.
   const refresh = () => {
@@ -119,8 +122,8 @@ export function Tools({ session: s }: { session: Session }) {
       <Heading title="Tools" />
       <p className="context-line">
         Built-in tools ship with AgentOS; install one to use it in this workspace. HTTP tools call a web service you
-        describe. Grant either kind to an agent version: the model sees only granted tools and chooses which to call
-        at each step.
+        describe, and MCP servers bring their own tools. Grant any of them to an agent version: the model sees only
+        granted tools and chooses which to call at each step.
       </p>
       {!admin && (
         <p className="hint notice">
@@ -150,9 +153,19 @@ export function Tools({ session: s }: { session: Session }) {
           s={s}
           tools={registered.filter(isHttpTool)}
           hosts={hosts.data?.hosts}
-          secrets={secrets.data?.pages.flatMap((p) => p.items.map((secret) => secret.name)) ?? []}
+          secrets={secretNames}
           admin={admin}
           refresh={refresh}
+        />
+      )}
+      {registry.data && (
+        <McpServers
+          s={s}
+          admin={admin}
+          hosts={hosts.data?.hosts}
+          secrets={secretNames}
+          tools={registered.filter(isMcpTool)}
+          refreshTools={refresh}
         />
       )}
       <More query={registry} />

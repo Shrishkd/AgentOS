@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Check, CircleAlert, Globe, Play, Plus, ShieldAlert, Wrench } from "lucide-react";
+import { Check, CircleAlert, Globe, Play, Plug, Plus, ShieldAlert, Wrench } from "lucide-react";
 import {
   canWrite,
   latestTools,
@@ -120,6 +120,11 @@ function ToolChoice({ tool }: { tool: Tool }) {
           {d?.http && (
             <em className="badge tool" title={d.http.url}>
               <Globe size={12} /> {d.http.method}
+            </em>
+          )}
+          {d?.mcp && (
+            <em className="badge tool" title={d.mcp.url}>
+              <Plug size={12} /> MCP
             </em>
           )}
           {d?.risk === "high" && (
