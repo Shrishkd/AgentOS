@@ -71,6 +71,7 @@ async def analytics(access: Access, days: Annotated[int, Query(ge=1, le=90)] = 7
     return {
         "since": start,
         "days": await rows("""SELECT (created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS runs,
+            count(*) FILTER (WHERE status='SUCCEEDED') AS succeeded,
             count(*) FILTER (WHERE status IN ('FAILED','TIMED_OUT')) AS failures,
             count(*) FILTER (WHERE status IN ('SUCCEEDED','FAILED','TIMED_OUT','CANCELLED')) AS finished,
             avg(extract(epoch FROM updated_at-created_at)) FILTER

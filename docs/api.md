@@ -69,9 +69,11 @@ Hash the canonical, validated submission including version, input, priority and 
 
 ## Dashboard read models
 
-All three workspace routes require tenant membership. `GET /workspace` returns the tenant slug, verified role and admission limits. `GET /overview` returns all-time run counts, pending approvals and healthy workers with activity in that tenant. `GET /analytics?days=7` returns daily execution totals, terminal durations, model tokens, priced agent usage and tool dispatches over 1–90 UTC calendar days. Execution cohorts use the submission date. Invocation and tool totals use their own creation dates.
+All three workspace routes require tenant membership. `GET /workspace` returns the tenant slug, verified role and admission limits. `GET /overview` returns all-time run counts, pending approvals and healthy workers with activity in that tenant. `GET /analytics?days=7` returns daily execution totals (runs, succeeded, failed or timed out, finished), terminal durations, model tokens, priced agent usage and tool dispatches over 1–90 UTC calendar days. Execution cohorts use the submission date. Invocation and tool totals use their own creation dates.
 
 `GET /models` lists the provider and model pairs a version can use now, each with the number of healthy workers and execution slots that serve it. The mock and built-in providers run on every worker. An `openai-compatible` model appears only while a healthy worker is configured with that exact name. The response contains per-model totals only, never worker or tenant identities.
+
+Run responses include `agent_id` and `agent_name` for the version's agent, so lists can show which agent ran without another request.
 
 `GET /runs?search=...` matches a run ID prefix or a substring of its agent name and combines with the existing filters and cursor. Tenant worker rows include active run IDs and the latest tenant-visible error outcome and time.
 
