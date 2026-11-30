@@ -19,6 +19,7 @@ from check_recovery import check_recovery
 from check_approvals import check_approvals
 from check_http_tools import check_http_tools
 from check_secrets import check_secrets
+from check_mcp import check_mcp
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -116,6 +117,7 @@ def main(browser: bool, observability: bool, benchmark_report: Path | None = Non
         check_approvals(base, run_path, token, compose, sql, browser)
         check_http_tools(base, run_path, token, compose, sql, browser)
         check_secrets(base, run_path, token, compose, sql, browser)
+        check_mcp(base, run_path, token, compose, sql, browser)
         check_workers(base, run_path, token, compose, sql)
         recovery = check_recovery(base, run_path, token, remote, compose, sql)
         if benchmark_report:
