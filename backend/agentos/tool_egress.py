@@ -12,6 +12,7 @@ from .providers import ModelFailure, compact
 
 RESEARCH_AGENT = "AgentOS/0.1 (bounded research tool)"
 WORKSPACE_AGENT = "AgentOS/0.1 (workspace HTTP tool)"
+REDACTED = "[secret]"
 
 
 def destination(url, host):
@@ -150,16 +151,24 @@ def reject_constant(name):
     raise ValueError(name)
 
 
-async def call(spec, args, limit, key):
-    """Send one workspace-defined HTTP tool call. key identifies the step, for services that deduplicate."""
+async def call(spec, args, limit, key, credential=None):
+    """Send one workspace-defined HTTP tool call. key identifies the step, for services that deduplicate.
+
+    credential is the opened workspace secret the definition names, sent as it asks. A service that
+    echoes it back gets it replaced, so it never reaches the model or the step history.
+    """
     allowed(spec.host)
-    url, body = spec.request(args.model_dump())
+    url, body = spec.request(args.model_dump(), credential)
     headers = {"User-Agent": WORKSPACE_AGENT, "Accept": "application/json, text/plain;q=0.9, */*;q=0.5"}
+    if credential is not None and spec.auth is not None:
+        headers.update(spec.auth.headers(credential))
     content = None
     if body is not None:
         content = compact(body).encode()
         headers.update({"Content-Type": "application/json", "Idempotency-Key": str(key)})
     status, kind, text = await exchange(spec.method, url, spec.host, limit, answer_or_client_error, content, headers)
+    if credential:
+        text = text.replace(credential, REDACTED)
     media = kind.split(";", 1)[0].strip().lower()
     if media == "application/json" or media.endswith("+json"):
         try:

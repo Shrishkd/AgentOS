@@ -1,6 +1,7 @@
 import asyncio
 import random
 from decimal import Decimal
+from pathlib import Path
 from time import monotonic
 
 from sqlalchemy import text
@@ -76,9 +77,10 @@ async def close_step(db, step_id, result=None, error=None):
 
 class ModelEngine:
     def __init__(self, scheduler: Scheduler, adapters: dict[str, Adapter], remote_prices: Prices | None,
-                 output_cap: int):
+                 output_cap: int, secret_key_file: Path | None = None):
         self.scheduler, self.adapters = scheduler, adapters
         self.remote_prices, self.output_cap = remote_prices, output_cap
+        self.secret_key_file = secret_key_file
 
     async def run(self, claim: Claim) -> dict:
         async with self.scheduler.progress(claim) as db:
@@ -112,6 +114,7 @@ class ModelEngine:
                 if grant is None or row["tool_version_id"] != version:
                     raise ModelFailure("tool_not_permitted")
                 tool = grant.tool
+                credential = await tool_gateway.credential(db, claim, tool, self.secret_key_file)
                 args = await tool_gateway.authorize(db, claim, row, tool, action)
                 dispatch = await db.scalar(text("""UPDATE steps SET dispatch_count=dispatch_count+1
                     WHERE id=:id RETURNING dispatch_count"""), {"id": row["id"]})
@@ -131,7 +134,7 @@ class ModelEngine:
         if error:
             raise error
         try:
-            result = await tool_gateway.read_tool(tool, row["id"], args)
+            result = await tool_gateway.read_tool(tool, row["id"], args, credential)
         except ModelFailure as exc:
             retry = retryable(tool) and dispatch < 2 and exc.code in {
                 "tool_timeout", "tool_http_unavailable", "tool_http_busy"}

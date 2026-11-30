@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from . import sample_database, tool_egress
+from . import sample_database, tool_egress, vault
 from .providers import ModelFailure, compact
 from .scheduler import ApprovalNeeded
 
@@ -61,6 +61,22 @@ async def authorize(db, claim, row, tool, action):
             or approval["arguments"] != values or approval["tool_version_id"] != row["tool_version_id"]):
         raise ModelFailure("approval_mismatch")
     return args
+
+
+async def credential(db, claim, tool, key_file):
+    """Open the workspace secret an HTTP tool sends. The value stays in memory for this call only."""
+    auth = tool.http.auth if tool.http is not None else None
+    if auth is None:
+        return None
+    sealed = await db.scalar(text("SELECT ciphertext FROM workspace_secrets WHERE tenant_id=:tenant AND name=:name"),
+                             {"tenant": claim.tenant, "name": auth.secret})
+    if sealed is None:
+        raise ModelFailure("tool_secret_missing")
+    try:
+        return vault.unseal(vault.private_key(key_file.read_bytes()), bytes(sealed),
+                            vault.context(claim.tenant, auth.secret))
+    except (AttributeError, OSError, ValueError):
+        raise ModelFailure("tool_secret_unreadable") from None
 
 
 OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
@@ -124,11 +140,11 @@ async def save_report(db, claim, step_id, args):
     return {"report_id": str(step_id), "title": args.title}
 
 
-async def read_tool(tool, step_id, args):
+async def read_tool(tool, step_id, args, credential=None):
     try:
         async with asyncio.timeout(tool.timeout):
             if tool.http is not None:
-                result = await tool_egress.call(tool.http, args, tool.output_bytes, step_id)
+                result = await tool_egress.call(tool.http, args, tool.output_bytes, step_id, credential)
             elif tool.name == "text_length":
                 result = await text_length(step_id, args)
             elif tool.name == "calculator":

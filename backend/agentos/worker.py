@@ -131,7 +131,7 @@ async def worker_loop(cfg, engine, nc, stop):
                                                         cfg.model_timeout_seconds, cfg.model_token_parameter)
             if cfg.model_input_usd_per_million is not None:
                 prices = Prices(cfg.model_input_usd_per_million, cfg.model_output_usd_per_million)
-        models = ModelEngine(scheduler, adapters, prices, cfg.model_output_cap)
+        models = ModelEngine(scheduler, adapters, prices, cfg.model_output_cap, cfg.secrets_private_key_file)
         await run_slots(cfg, nc, stop, scheduler, models)
 
 
