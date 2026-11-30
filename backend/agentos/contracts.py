@@ -42,6 +42,8 @@ class Limits(InputModel):
     max_tokens: int = Field(ge=1, le=10_000_000, strict=True)
     timeout_seconds: int = Field(ge=1, le=604800, strict=True)
     max_cost_usd: Annotated[float, Field(gt=0, le=100000)] | None = None
+    # Tool calls the model may propose in one turn. Each call still consumes one step.
+    max_tool_calls_per_turn: int = Field(default=1, ge=1, le=8, strict=True)
 
 
 class VersionInput(InputModel):

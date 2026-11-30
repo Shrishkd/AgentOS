@@ -6,7 +6,7 @@ All product routes below are relative to `/v1/tenants/{tenant_id}`. Accept a bea
 | --- | --- | --- |
 | POST /agents | Developer sends name (1–128 characters) and optional description | 201 agent with ID, name, description and creation time. Duplicate name returns 409. |
 | GET /agents, GET /agents/{id} | Viewer, optional list cursor | 200 list or agent with links to its versions and runs. |
-| POST /agents/{id}/versions | Developer sends instructions, provider, model, limits and tool version IDs | 201 version with server-assigned number and DRAFT state. Validate provider config, budgets and tenant tool ownership. |
+| POST /agents/{id}/versions | Developer sends instructions, provider, model, limits and tool version IDs | 201 version with server-assigned number and DRAFT state. Validate provider config, budgets and tenant tool ownership. Limits take `max_steps`, `max_tokens`, `timeout_seconds`, an optional `max_cost_usd` and `max_tool_calls_per_turn` (1 to 8, default 1). |
 | GET /agents/{id}/versions, GET /agents/{id}/versions/{version_id} | Viewer | 200 version list or configuration. |
 | POST /agents/{id}/versions/{version_id}/publish or /deactivate | Developer, empty body | 200 with resulting publication state. Repeat of same action returns current state. Invalid lifecycle transition returns 409. |
 | POST /runs | Developer sends payload below and required Idempotency-Key header | 201 with Location header after durable commit. Identical replay returns 200 and same run ID. |
