@@ -24,9 +24,12 @@ In the dashboard:
 - **Runs** follow a live timeline. They show the answer, each model and tool step, and a plain-language explanation when something fails.
 - **Approvals** holds protected tool calls until a reviewer approves or rejects the exact arguments.
 - **Tools** installs and disables tools. **Usage & analytics** charts runs by outcome and token use per model.
+- **Webhooks** sends a signed notification to another system when a run finishes or waits for approval.
 - **System health** is available before sign-in.
 
 [Dashboard](http://127.0.0.1:8080) · [Manual setup and API walkthrough](docs/operations/first-run.md) · [API reference](http://127.0.0.1:8080/docs) · [Grafana](http://127.0.0.1:3000) · [Jaeger](http://127.0.0.1:16686)
+
+To work from a terminal or a CI job, install the command-line client with `pip install ./cli`. `agentos run "Demo receipt" --text "Hello"` waits for a run and prints its answer, and `agentos listen` shows webhooks arriving as runs finish. [Use the command line](docs/operations/cli.md)
 
 Stop the stack with `docker compose down`. Data and passwords stay in Docker volumes. `docker compose down -v` erases them.
 
@@ -38,6 +41,8 @@ Workers resume interrupted model runs from committed checkpoints. The recovery s
 | --- | --- |
 | [Inspect an execution](docs/operations/observability.md) | Resume a live event stream, trace a retry across workers and reconcile token and cost totals |
 | [Review a protected action](docs/operations/tool-approvals.md) | Install a tenant tool, inspect a pending report in the approval inbox and verify the resulting effect |
+| [Receive webhooks](docs/operations/webhooks.md) | Get a signed notification when a run finishes or waits for a reviewer, verify it and follow retries |
+| [Use the command line](docs/operations/cli.md) | Run agents, follow runs, review tool calls and receive webhooks from a terminal or CI job |
 | [Connect an MCP server](docs/operations/mcp-servers.md) | Discover a remote MCP server's tools, add the ones agents may use and see how each call is checked |
 | [Define an HTTP tool](docs/operations/http-tools.md) | Let agents call a web service on an allowed host, with typed inputs, versions and approval for writes |
 | [Technical specification](docs/architecture/overview.md) | System boundaries, guarantees and the path of a run |
