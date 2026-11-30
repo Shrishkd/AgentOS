@@ -134,6 +134,57 @@ export interface Secret {
   current: boolean;
   used_by: string[];
 }
+export type WebhookEvent =
+  | "run.succeeded"
+  | "run.failed"
+  | "run.cancelled"
+  | "run.timed_out"
+  | "run.waiting_for_approval";
+/** One attempt history entry. Retries keep the same id, which receivers see as webhook-id. */
+export interface WebhookDelivery {
+  id: string;
+  webhook_id: string;
+  event: WebhookEvent | "webhook.test";
+  run_id: string | null;
+  status: "pending" | "delivered" | "failed";
+  attempts: number;
+  next_attempt_at: string;
+  last_attempt_at: string | null;
+  response_status: number | null;
+  error: string | null;
+  delivered_at: string | null;
+  created_at: string;
+  /** The exact signed body, returned only when one delivery is read. */
+  body?: string | null;
+}
+export interface Webhook {
+  id: string;
+  url: string;
+  description: string;
+  events: WebhookEvent[];
+  include_output: boolean;
+  enabled: boolean;
+  /** Set when the receiver answered 410 Gone and deliveries stopped. */
+  disabled_reason: "receiver_gone" | null;
+  created_at: string;
+  updated_at: string;
+  secret_created_at: string | null;
+  /** False when the secret was sealed with an earlier key pair and must be rotated. */
+  secret_current: boolean;
+  previous_secret_expires_at: string | null;
+  pending: number;
+  last_delivery: Pick<
+    WebhookDelivery,
+    "id" | "event" | "status" | "attempts" | "error" | "response_status" | "created_at" | "next_attempt_at"
+  > | null;
+  /** Present only in the response that created the webhook or rotated its secret. */
+  secret?: string;
+}
+export interface WebhookHosts {
+  hosts: string[];
+  local_hosts: string[];
+  events: WebhookEvent[];
+}
 export interface Tool {
   id: string;
   name: string;

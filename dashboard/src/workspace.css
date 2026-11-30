@@ -1580,3 +1580,92 @@ td summary {
     animation: none;
   }
 }
+
+/* Webhooks ----------------------------------------------------------------- */
+.event-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+}
+.event-choice legend {
+  padding: 0 4px;
+  font-size: 0.91rem;
+  font-weight: 550;
+}
+.event-choice .check-label {
+  margin-top: 0;
+}
+.secret-reveal {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 11px;
+  background: var(--tint);
+}
+.secret-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.secret-value code {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.webhook .last-delivery {
+  gap: 6px;
+}
+.webhook .last-delivery small,
+.deliveries .cell-stack small {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.webhook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.webhook-actions .nav-badge {
+  margin-left: 6px;
+}
+.deliveries {
+  display: grid;
+  gap: 10px;
+}
+.deliveries .table-scroll {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.delivery-body {
+  display: grid;
+  gap: 8px;
+}
+.state-queued {
+  background: var(--soft);
+  color: var(--muted);
+}
+/* Webhook states are sentences, such as Stopped by receiver. */
+.webhook .state {
+  text-transform: none;
+}
+/* A description is prose, unlike the tool names these card headings usually hold. */
+.webhook .tool-card-head h3 {
+  font-family: inherit;
+}
+/* On narrow screens the delivery log scrolls sideways instead of breaking words. */
+.deliveries table {
+  min-width: 640px;
+}
+.deliveries td {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}

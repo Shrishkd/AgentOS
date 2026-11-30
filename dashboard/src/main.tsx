@@ -17,6 +17,7 @@ import {
   Settings2,
   Sun,
   TriangleAlert,
+  Webhook,
   Wrench,
 } from "lucide-react";
 import Approvals from "./Approvals";
@@ -26,6 +27,7 @@ import { Agents, AgentDetail } from "./Agents";
 import { Runs, RunDetail } from "./Runs";
 import { Analytics, Overview, Workers } from "./Operations";
 import { Tools } from "./Tools";
+import { Webhooks } from "./Webhooks";
 import { navigate, request, tokenSecondsLeft, useResource, type Session, type Workspace } from "./api";
 import { Heading, Panel, useAction } from "./ui";
 import "@fontsource-variable/inter/wght.css";
@@ -38,6 +40,7 @@ const routes = [
   { path: "/runs", label: "Runs", icon: ListTree },
   { path: "/approvals", label: "Approvals", icon: ClipboardCheck },
   { path: "/tools", label: "Tools", icon: Wrench },
+  { path: "/webhooks", label: "Webhooks", icon: Webhook },
   { path: "/workers", label: "Workers", icon: Cpu },
   { path: "/analytics", label: "Usage & analytics", icon: ChartNoAxesCombined },
   { path: "/system-health", label: "System health", icon: Activity },
@@ -315,6 +318,7 @@ function App() {
   else if (base === "/analytics") page = <Analytics session={session} />;
   else if (base === "/approvals") page = <Approvals session={session} />;
   else if (base === "/tools") page = <Tools session={session} />;
+  else if (base === "/webhooks") page = <Webhooks session={session} />;
   else page = <Overview session={session} />;
   return (
     <div

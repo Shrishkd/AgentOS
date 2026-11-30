@@ -164,6 +164,16 @@ const FAILURES: Record<string, string> = {
   tool_outcome_unknown:
     "A worker stopped after sending a POST but before saving the reply. AgentOS never sends a write twice, so check the service before running it again.",
   tool_storage_unavailable: "The tool's sample database is unavailable.",
+  webhook_destination_denied:
+    "The receiver's host is no longer allowed, or it resolved to an address AgentOS may not contact, such as a private one for a public host.",
+  webhook_timeout: "The receiver did not answer within 15 seconds. It should acknowledge first and work afterwards.",
+  webhook_unavailable: "AgentOS could not connect to the receiver, for example because nothing was listening.",
+  webhook_http_status: "The receiver answered with a status other than 2xx. Redirects are not followed.",
+  receiver_gone:
+    "The receiver answered 410 Gone, so deliveries stopped. Resume the webhook when the receiver is ready again.",
+  webhook_secret_unavailable:
+    "The worker could not open the signing secret, for example after the key pair changed. Rotate the secret.",
+  webhook_disabled: "The webhook was paused or stopped when this event was due, so it was not sent.",
   inconsistent_step_history: "The saved step history is inconsistent, so the run stopped instead of guessing.",
 };
 
