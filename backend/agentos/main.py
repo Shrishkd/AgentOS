@@ -13,7 +13,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from .config import Settings, tool_hosts
+from .config import Settings, tool_hosts, webhook_hosts
 from .telemetry import tracing
 from .observability import router as observability
 from .workspace import router as workspace
@@ -27,6 +27,7 @@ from .model_api import router as model_execution
 from .tools_api import router as tools
 from .secrets_api import router as secrets
 from .mcp_api import router as mcp
+from .webhooks_api import router as webhooks
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,9 @@ async def warm_connections(engine, timeout):
 
 
 def create_app(settings: Settings) -> FastAPI:
-    tool_hosts()  # A malformed AGENTOS_TOOL_HOSTS stops startup instead of failing requests later.
+    # A malformed allow-list stops startup instead of failing requests later.
+    tool_hosts()
+    webhook_hosts()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -75,6 +78,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(tools)
     app.include_router(secrets)
     app.include_router(mcp)
+    app.include_router(webhooks)
     app.include_router(observability)
     app.include_router(workspace)
 
