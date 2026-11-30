@@ -1,6 +1,7 @@
-import { Clock, Download, ShieldAlert, ShieldCheck, Wrench } from "lucide-react";
+import { Clock, Download, Wrench } from "lucide-react";
 import {
   isAdmin,
+  isHttpTool,
   request,
   usePages,
   useResource,
@@ -8,26 +9,8 @@ import {
   type Session,
   type Tool,
 } from "./api";
-import { Heading, Panel, ResultState, useAction } from "./ui";
-
-function Parameters({ tool }: { tool: CatalogTool }) {
-  const properties = Object.entries(tool.input_schema.properties ?? {});
-  if (!properties.length) return null;
-  const required = new Set(tool.input_schema.required ?? []);
-  return (
-    <ul className="parameters" aria-label={tool.name + " inputs"}>
-      {properties.map(([name, spec]) => (
-        <li key={name}>
-          <code>{name}</code>
-          <small>
-            {spec.type ?? "value"}
-            {required.has(name) ? "" : " · optional"}
-          </small>
-        </li>
-      ))}
-    </ul>
-  );
-}
+import { HttpTools, Parameters, RiskBadge } from "./HttpTools";
+import { Heading, More, Panel, ResultState, useAction } from "./ui";
 
 function ToolCard({
   tool,
@@ -72,15 +55,7 @@ function ToolCard({
       </div>
       <p>{tool.description}</p>
       <div className="version-summary">
-        {tool.risk === "high" ? (
-          <span className="badge warn">
-            <ShieldAlert size={12} /> Needs approval
-          </span>
-        ) : (
-          <span className="badge">
-            <ShieldCheck size={12} /> Runs automatically
-          </span>
-        )}
+        <RiskBadge risk={tool.risk} />
         {tool.timeout_seconds != null && (
           <span className="badge">
             <Clock size={12} /> {tool.timeout_seconds}s timeout
@@ -90,7 +65,7 @@ function ToolCard({
           <span className="badge">{Math.round(tool.max_output_bytes / 1024)} KiB output</span>
         )}
       </div>
-      <Parameters tool={tool} />
+      <Parameters name={tool.name} schema={tool.input_schema} />
       {admin && (
         <div className="actions">
           {!installed ? (
@@ -125,20 +100,24 @@ function ToolCard({
 
 export function Tools({ session: s }: { session: Session }) {
   const catalog = useResource<CatalogTool[]>(s, "/tools/catalog", false),
+    hosts = useResource<{ hosts: string[] }>(s, "/tools/http-hosts", false),
     registry = usePages<Tool>(s, "/tools"),
     admin = isAdmin(s);
-  const installed = new Map(
-    (registry.data?.pages.flatMap((p) => p.items) ?? []).map((t) => [t.name, t] as const),
-  );
+  const registered = registry.data?.pages.flatMap((p) => p.items) ?? [];
+  const installed = new Map(registered.filter((t) => !isHttpTool(t)).map((t) => [t.name, t] as const));
+  const refresh = () => void registry.refetch();
   return (
     <>
       <Heading title="Tools" />
       <p className="context-line">
-        Tools ship with AgentOS. Install one in this workspace, then grant it to an agent version. The model sees
-        only granted tools and chooses which to call at each step.
+        Built-in tools ship with AgentOS; install one to use it in this workspace. HTTP tools call a web service you
+        describe. Grant either kind to an agent version: the model sees only granted tools and chooses which to call
+        at each step.
       </p>
       {!admin && (
-        <p className="hint notice">Only tenant administrators can install, enable or disable tools.</p>
+        <p className="hint notice">
+          Only tenant administrators can install, define, enable or disable tools.
+        </p>
       )}
       <ResultState query={catalog} />
       <ResultState query={registry} />
@@ -152,12 +131,22 @@ export function Tools({ session: s }: { session: Session }) {
                 installed={installed.get(tool.name)}
                 admin={admin}
                 s={s}
-                refresh={() => void registry.refetch()}
+                refresh={refresh}
               />
             ))}
           </div>
         </Panel>
       )}
+      {registry.data && (
+        <HttpTools
+          s={s}
+          tools={registered.filter(isHttpTool)}
+          hosts={hosts.data?.hosts}
+          admin={admin}
+          refresh={refresh}
+        />
+      )}
+      <More query={registry} />
     </>
   );
 }

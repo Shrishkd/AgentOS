@@ -185,6 +185,9 @@ td a:hover,
 .panel-head svg {
   color: var(--muted);
 }
+.panel-head .primary svg {
+  color: inherit;
+}
 .back {
   display: inline-block;
   margin-bottom: 12px;
@@ -1376,4 +1379,97 @@ td summary {
   font-size: 0.84rem;
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+/* Workspace HTTP tools ---------------------------------------------------- */
+.http-tools {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 0;
+}
+.http-tools:empty {
+  display: none;
+}
+.http-tools .hint code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--soft);
+  font-size: 0.82rem;
+}
+.http-form {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.http-form h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 640;
+}
+.method-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.method-choice .check-label,
+.param-row .check-label {
+  margin-top: 0;
+}
+.url-help {
+  display: grid;
+  gap: 6px;
+  margin-top: -6px;
+}
+.param-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 9px;
+}
+.param-row label {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+.param-row label.wide {
+  flex: 2 1 220px;
+}
+.param-tail label {
+  flex: none;
+}
+.param-tail {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  padding-bottom: 2px;
+}
+.http-form .hint.notice {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.http-form .hint.notice svg {
+  flex: none;
+  margin-top: 2px;
+}
+.icon-button {
+  flex: 0 0 auto;
+  padding: 8px;
+  line-height: 0;
+}
+.add-input {
+  justify-self: start;
+}
+.endpoint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.endpoint code {
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+  color: var(--muted);
 }

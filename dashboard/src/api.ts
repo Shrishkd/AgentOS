@@ -62,12 +62,32 @@ export interface Usage {
   reserved: number;
   unpriced: number;
 }
+export interface SchemaProperty {
+  type?: string;
+  description?: string;
+  enum?: unknown[];
+  minimum?: number;
+  maximum?: number;
+}
+export interface HttpParameter {
+  name: string;
+  type: "string" | "integer" | "number" | "boolean";
+  description: string;
+  required: boolean;
+  choices?: string[] | null;
+  max_length?: number;
+  minimum?: number | null;
+  maximum?: number | null;
+}
 export interface ToolDefinition {
   description: string;
   risk: "low" | "high";
   timeout_seconds?: number;
   max_output_bytes?: number;
-  input_schema: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] };
+  implementation?: string;
+  idempotency?: string;
+  input_schema: { properties?: Record<string, SchemaProperty>; required?: string[] };
+  http?: { method: "GET" | "POST"; url: string; parameters: HttpParameter[] };
 }
 export interface Tool {
   id: string;
@@ -75,6 +95,16 @@ export interface Tool {
   version: number;
   enabled: boolean;
   definition?: ToolDefinition;
+}
+export const isHttpTool = (t: Tool) => t.definition?.implementation === "http_v1";
+/** The newest version of each tool name, in first-seen order. New grants use this one. */
+export function latestTools(tools: Tool[]): Tool[] {
+  const latest = new Map<string, Tool>();
+  for (const t of tools) {
+    const seen = latest.get(t.name);
+    if (!seen || t.version > seen.version) latest.set(t.name, t);
+  }
+  return [...latest.values()];
 }
 export interface CatalogTool extends ToolDefinition {
   name: string;
