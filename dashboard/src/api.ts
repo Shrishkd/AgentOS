@@ -139,7 +139,45 @@ export type WebhookEvent =
   | "run.failed"
   | "run.cancelled"
   | "run.timed_out"
-  | "run.waiting_for_approval";
+  | "run.waiting_for_approval"
+  | "budget.threshold_reached"
+  | "budget.limit_reached";
+/** The workspace budget an administrator set. Amounts are decimal strings in USD. */
+export interface BudgetSettings {
+  monthly_limit_usd: string;
+  /** Percentages of the limit that alert. The limit itself always alerts. */
+  alert_thresholds: number[];
+  /** block also refuses real-model runs and stops model calls once the limit is reached. */
+  enforcement: "notify" | "block";
+  created_at: string;
+  updated_at: string;
+  updated_by: string;
+}
+export interface BudgetAlert {
+  id: string;
+  threshold_percent: number;
+  limit_usd: string;
+  spent_usd: string;
+  enforcement: "notify" | "block";
+  created_at: string;
+}
+/** This UTC month's spending, compared with the budget when one is set. */
+export interface BudgetStatus {
+  budget: BudgetSettings | null;
+  period_start: string;
+  period_end: string;
+  /** Counted against the limit: reported cost plus the reserved worst case of unconfirmed calls. */
+  spent_usd: string;
+  unconfirmed_usd: string;
+  in_flight_usd: string;
+  unpriced_calls: number;
+  remaining_usd: string | null;
+  exhausted: boolean;
+  blocking: boolean;
+  days: { day: string; spent_usd: string }[];
+  /** This month's alerts, newest first. */
+  alerts: BudgetAlert[];
+}
 /** One attempt history entry. Retries keep the same id, which receivers see as webhook-id. */
 export interface WebhookDelivery {
   id: string;

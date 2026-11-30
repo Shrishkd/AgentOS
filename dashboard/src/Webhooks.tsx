@@ -35,9 +35,15 @@ export const EVENT_LABELS: Record<WebhookEvent | "webhook.test", string> = {
   "run.cancelled": "Run cancelled",
   "run.timed_out": "Run timed out",
   "run.waiting_for_approval": "Waiting for approval",
+  "budget.threshold_reached": "Budget alert reached",
+  "budget.limit_reached": "Budget limit reached",
   "webhook.test": "Test event",
 };
 const ALL_EVENTS = Object.keys(EVENT_LABELS).filter((e) => e !== "webhook.test") as WebhookEvent[];
+const EVENT_GROUPS = [
+  { label: "Runs", events: ALL_EVENTS.filter((e) => e.startsWith("run.")) },
+  { label: "Workspace budget", events: ALL_EVENTS.filter((e) => e.startsWith("budget.")) },
+];
 const hostOf = (url: string) => {
   try {
     return new URL(url).host;
@@ -115,17 +121,24 @@ function WebhookForm({
       </div>
       <fieldset className="choice-group event-choice">
         <legend>Events</legend>
-        {ALL_EVENTS.map((event) => (
-          <label className="check-label" key={event}>
-            <input
-              type="checkbox"
-              checked={events.includes(event)}
-              onChange={(e) =>
-                setEvents(e.target.checked ? [...events, event] : events.filter((other) => other !== event))
-              }
-            />
-            {EVENT_LABELS[event]}
-          </label>
+        {EVENT_GROUPS.map((group) => (
+          <div className="event-group" role="group" aria-label={group.label} key={group.label}>
+            <span className="event-group-label" aria-hidden="true">
+              {group.label}
+            </span>
+            {group.events.map((event) => (
+              <label className="check-label" key={event}>
+                <input
+                  type="checkbox"
+                  checked={events.includes(event)}
+                  onChange={(e) =>
+                    setEvents(e.target.checked ? [...events, event] : events.filter((other) => other !== event))
+                  }
+                />
+                {EVENT_LABELS[event]}
+              </label>
+            ))}
+          </div>
         ))}
       </fieldset>
       <label className="check-label">
@@ -472,7 +485,7 @@ function WebhookList({ s }: { s: Session }) {
   const allowed = hosts.data && (hosts.data.hosts.length > 0 || hosts.data.local_hosts.length > 0);
   return (
     <Panel
-      title="Run notifications"
+      title="Notifications"
       action={
         !adding && (
           <button className="primary" onClick={() => setAdding(true)} disabled={!allowed}>
@@ -500,7 +513,9 @@ function WebhookList({ s }: { s: Session }) {
         )}
         <ResultState query={webhooks} />
         {webhooks.data && !items.length && !adding && (
-          <p className="hint">No webhooks yet. Add one to hear about finished runs without polling.</p>
+          <p className="hint">
+            No webhooks yet. Add one to hear about finished runs and budget alerts without polling.
+          </p>
         )}
         <p className="hint">
           To try one on this machine, run <code>agentos listen</code>: it adds a temporary webhook and prints each
@@ -531,8 +546,9 @@ function Intro() {
     <p className="hint with-icon">
       <ShieldCheck size={15} />
       <span>
-        AgentOS sends a signed POST when a run finishes or waits for approval. Signatures follow the Standard Webhooks
-        format, so its libraries can verify them, and every retry keeps the same <code>webhook-id</code>.
+        AgentOS sends a signed POST when a run finishes or waits for approval, and when spending reaches a budget
+        alert. Signatures follow the Standard Webhooks format, so its libraries can verify them, and every retry keeps
+        the same <code>webhook-id</code>.
       </span>
     </p>
   );
@@ -545,7 +561,7 @@ export function Webhooks({ session: s }: { session: Session }) {
       {isAdmin(s) ? (
         <WebhookList s={s} />
       ) : (
-        <Panel title="Run notifications">
+        <Panel title="Notifications">
           <div className="http-tools">
             <Intro />
             <p className="hint">Only a tenant administrator can view and manage webhooks.</p>
