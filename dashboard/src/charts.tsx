@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { money } from "./api";
 
 /** One UTC day of run outcomes. Days without runs are filled with zeros by fillDays(). */
 export interface DayVolume {
@@ -232,5 +233,189 @@ export function TrendColumns({ values, current, label }: { values: number[]; cur
         );
       })}
     </svg>
+  );
+}
+
+/** Money on an axis, with just enough decimals for the step between ticks. */
+export function axisMoney(value: number, step: number) {
+  const decimals = step >= 1 ? 0 : Math.min(8, Math.ceil(-Math.log10(step) - 1e-9));
+  return "$" + value.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
+export interface SpendDay {
+  day: string;
+  spent_usd: string;
+}
+
+const SPEND_HEIGHT = 210;
+
+/** Spending accumulated through a UTC month: a line with a light wash, the budget limit as a labelled
+ * line, and a dashed line at the current pace to the month's end once a few days have passed. */
+export function MonthSpendChart({
+  start,
+  end,
+  days,
+  limit,
+  now = new Date(),
+}: {
+  start: string;
+  end: string;
+  days: SpendDay[];
+  limit: number | null;
+  now?: Date;
+}) {
+  const [box, width] = useWidth<HTMLDivElement>();
+  const [active, setActive] = useState<number | null>(null);
+  const clip = useId();
+  const first = Date.parse(start),
+    last = Date.parse(end);
+  const count = Math.round((last - first) / DAY);
+  const elapsed = Math.min(1, Math.max(0, (now.getTime() - first) / (last - first)));
+  const today = Math.min(count - 1, Math.floor(elapsed * count));
+  const byDay = new Map(days.map((d) => [d.day, Number(d.spent_usd)]));
+  let running = 0;
+  const points = Array.from({ length: today + 1 }, (_, i) => {
+    const day = new Date(first + i * DAY).toISOString().slice(0, 10);
+    const spent = byDay.get(day) ?? 0;
+    running += spent;
+    // Finished days end at midnight. Today ends now.
+    return { day, spent, total: running, at: i === today ? elapsed : (i + 1) / count };
+  });
+  const total = running;
+  // A pace needs a few days behind it, and near the month's end the line itself says enough.
+  const pace = elapsed * count >= 3 && elapsed < 0.9 && total > 0 ? total / elapsed : null;
+  const reach = Math.max(limit ?? 0, total);
+  const axis = ticks(Math.max(reach, pace ? Math.min(pace, reach * 1.5) : 0));
+  const top = axis[axis.length - 1];
+  const step = axis[1] - axis[0];
+  const labels = axis.map((t) => axisMoney(t, step));
+  const M = { top: 24, right: 14, bottom: 28, left: Math.max(40, Math.max(...labels.map((l) => l.length)) * 6.6 + 14) };
+  const plotW = Math.max(0, width - M.left - M.right);
+  const plotH = SPEND_HEIGHT - M.top - M.bottom;
+  const x = (f: number) => M.left + f * plotW;
+  const y = (v: number) => M.top + plotH - (Math.min(v, top) / top) * plotH;
+  const end_ = points[points.length - 1];
+  const line = [{ at: 0, total: 0 }, ...points].map((p, i) => (i ? "L" : "M") + x(p.at) + "," + y(p.total)).join("");
+  const hovered = active === null ? null : points[active];
+  const labelDays = [0, 7, 14, 21, 28].filter((i) => i < count);
+  return (
+    <figure className="chart spend-chart">
+      <div className="chart-plot" ref={box} onMouseLeave={() => setActive(null)}>
+        {width > 0 && (
+          <svg width={width} height={SPEND_HEIGHT} role="group" aria-label="Spending accumulated this month">
+            <defs>
+              <clipPath id={clip}>
+                <rect x={M.left} y={M.top - 2} width={plotW} height={plotH + 2} />
+              </clipPath>
+            </defs>
+            {axis.map((t, i) => (
+              <g key={t}>
+                <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} className="chart-grid" />
+                <text x={M.left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="chart-tick">
+                  {labels[i]}
+                </text>
+              </g>
+            ))}
+            {labelDays.map((i) => (
+              <text
+                key={i}
+                x={x(i / count)}
+                y={SPEND_HEIGHT - 8}
+                textAnchor={i ? "middle" : "start"}
+                className="chart-tick"
+              >
+                {dayLabel(new Date(first + i * DAY).toISOString().slice(0, 10))}
+              </text>
+            ))}
+            <path d={line + `L${x(end_.at)},${y(0)}L${x(0)},${y(0)}Z`} className="spend-area" />
+            <path d={line} className="spend-line" />
+            {pace !== null && (
+              <g clipPath={`url(#${clip})`}>
+                <line x1={x(elapsed)} y1={y(total)} x2={x(1)} y2={y(pace)} className="spend-pace" />
+              </g>
+            )}
+            {pace !== null && (
+              <text x={x(1)} y={Math.max(14, y(Math.min(pace, top)) - 8)} textAnchor="end" className="chart-label">
+                At this pace {money(pace.toFixed(6))}
+              </text>
+            )}
+            {limit !== null && (
+              <g>
+                <line x1={M.left} x2={width - M.right} y1={y(limit)} y2={y(limit)} className="spend-limit" />
+                <text x={M.left + 6} y={y(limit) - 6} className="chart-label">
+                  Limit {money(limit)}
+                </text>
+              </g>
+            )}
+            <line x1={M.left} x2={width - M.right} y1={y(0)} y2={y(0)} className="chart-axis" />
+            {hovered && <line x1={x(hovered.at)} x2={x(hovered.at)} y1={M.top} y2={y(0)} className="chart-crosshair" />}
+            <circle cx={x((hovered ?? end_).at)} cy={y((hovered ?? end_).total)} r={4} className="spend-dot" />
+            {!hovered && (
+              <text
+                x={x(end_.at) + (end_.at > 0.75 ? -10 : 10)}
+                y={y(total) - 10}
+                textAnchor={end_.at > 0.75 ? "end" : "start"}
+                className="chart-value"
+              >
+                {money(total)}
+              </text>
+            )}
+            {points.map((p, i) => (
+              <rect
+                key={p.day}
+                x={x(i / count)}
+                y={M.top}
+                width={Math.max(plotW / count, 1)}
+                height={plotH}
+                className="chart-hit"
+                tabIndex={0}
+                aria-label={`${dayLabel(p.day)}: ${money(p.spent)} spent, ${money(p.total)} this month`}
+                onMouseEnter={() => setActive(i)}
+                onFocus={() => setActive(i)}
+                onBlur={() => setActive(null)}
+              />
+            ))}
+          </svg>
+        )}
+        {hovered && (
+          <div
+            className="chart-tooltip"
+            role="status"
+            style={{ left: Math.min(Math.max(x(hovered.at), 90), width - 90) }}
+          >
+            <strong>{dayLabel(hovered.day)}</strong>
+            <span>
+              <b>{money(hovered.spent)}</b> spent that day
+            </span>
+            <span>
+              <b>{money(hovered.total)}</b> this month
+            </span>
+          </div>
+        )}
+      </div>
+      <details className="chart-table">
+        <summary>Show as table</summary>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">UTC day</th>
+                <th scope="col">Spent that day</th>
+                <th scope="col">This month</th>
+              </tr>
+            </thead>
+            <tbody>
+              {points.map((p) => (
+                <tr key={p.day}>
+                  <td>{p.day}</td>
+                  <td>{money(p.spent)}</td>
+                  <td>{money(p.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </figure>
   );
 }
