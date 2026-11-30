@@ -1,6 +1,6 @@
 # agentos
 
-A command-line client for AgentOS. It runs agents and prints their answers, follows runs, reviews tool calls and manages webhooks. It needs Python 3.11 or later and nothing else.
+A command-line client for AgentOS. It runs agents and prints their answers, follows runs, reviews tool calls, and manages webhooks and the workspace budget. It needs Python 3.11 or later and nothing else.
 
 ```powershell
 pip install ./cli

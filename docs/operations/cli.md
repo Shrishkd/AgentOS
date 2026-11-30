@@ -1,6 +1,6 @@
 # Use AgentOS from the command line
 
-The `agentos` command runs agents and prints their answers, follows runs, reviews tool calls and manages webhooks. It suits scripts and CI jobs as well as a terminal. It needs Python 3.11 or later and installs no other packages.
+The `agentos` command runs agents and prints their answers, follows runs, reviews tool calls, and manages webhooks and the workspace budget. It suits scripts and CI jobs as well as a terminal. It needs Python 3.11 or later and installs no other packages.
 
 ## Install and log in
 
@@ -109,8 +109,29 @@ Listening on 127.0.0.1:8787. AgentOS delivers to http://host.docker.internal:878
 22:43:12  run.waiting_for_approval  run f7600a28  Demo report with approval
                                     approve with: agentos approve 68ddf567-31ee-4088-9df8-5a7b966c5d73  (save_report)
 22:43:15  run.failed                run f7600a28  Demo report with approval  (approval_rejected)
+22:44:02  budget.threshold_reached  80% of $50: $40.03 spent in 2026-12
 ```
 
 `listen` adds a temporary webhook for every event, sends a test event and checks each delivery's signature and timestamp as a real receiver should. It answers a delivery that fails the check with 401, so AgentOS records a failure. Ctrl+C removes the webhook, and so do Ctrl+Break on Windows and SIGTERM or SIGHUP elsewhere. A webhook left by a killed process can be removed with `agentos webhooks remove`. `--keep` leaves it in place and prints its secret.
 
 It needs `host.docker.internal` in `AGENTOS_WEBHOOK_LOCAL_HOSTS`, which the local Compose stack sets. For AgentOS on another machine, give an address it can reach with `--forward-url` and `--bind 0.0.0.0`, and allow that host.
+
+## Budget
+
+```powershell
+agentos budget
+agentos budget set 50 --alert 50 --alert 80 --stop
+agentos budget remove
+```
+
+```text
+Month       December 2026 (UTC), resets Jan 01 00:00 UTC
+Spent       $41.20 of $50.00 (82%)  [###################-----]
+Remaining   $8.80
+Alerts at   50%, 80%, the limit
+At limit    alert and stop real-model spending
+  Dec 09 14:02:11  50% reached: $25.01 of $50.00
+  Dec 21 10:40:57  80% reached: $40.03 of $50.00
+```
+
+Every member can read the budget. `set` and `remove` need a tenant administrator. `set` keeps the current alerts and limit behavior unless you give new ones: `--alert PERCENT` (repeat it, up to four), `--no-alerts`, `--stop` or `--notify`. `--json` prints the API's answer. A run refused because a stopping budget is used up exits with 3 and says when the budget resets. [Set a monthly budget](budgets.md)
