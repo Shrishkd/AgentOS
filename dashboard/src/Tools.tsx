@@ -6,10 +6,12 @@ import {
   usePages,
   useResource,
   type CatalogTool,
+  type Secret,
   type Session,
   type Tool,
 } from "./api";
 import { HttpTools, Parameters, RiskBadge } from "./HttpTools";
+import { WorkspaceSecrets } from "./Secrets";
 import { Heading, More, Panel, ResultState, useAction } from "./ui";
 
 function ToolCard({
@@ -102,10 +104,16 @@ export function Tools({ session: s }: { session: Session }) {
   const catalog = useResource<CatalogTool[]>(s, "/tools/catalog", false),
     hosts = useResource<{ hosts: string[] }>(s, "/tools/http-hosts", false),
     registry = usePages<Tool>(s, "/tools"),
+    // Shares its cache with the Workspace secrets panel, which uses the same query.
+    secrets = usePages<Secret>(s, "/secrets"),
     admin = isAdmin(s);
   const registered = registry.data?.pages.flatMap((p) => p.items) ?? [];
   const installed = new Map(registered.filter((t) => !isHttpTool(t)).map((t) => [t.name, t] as const));
-  const refresh = () => void registry.refetch();
+  // Saving, enabling or disabling a tool changes which tools use each secret.
+  const refresh = () => {
+    void registry.refetch();
+    void secrets.refetch();
+  };
   return (
     <>
       <Heading title="Tools" />
@@ -116,7 +124,7 @@ export function Tools({ session: s }: { session: Session }) {
       </p>
       {!admin && (
         <p className="hint notice">
-          Only tenant administrators can install, define, enable or disable tools.
+          Only tenant administrators can install, define, enable or disable tools, and set secrets.
         </p>
       )}
       <ResultState query={catalog} />
@@ -142,11 +150,13 @@ export function Tools({ session: s }: { session: Session }) {
           s={s}
           tools={registered.filter(isHttpTool)}
           hosts={hosts.data?.hosts}
+          secrets={secrets.data?.pages.flatMap((p) => p.items.map((secret) => secret.name)) ?? []}
           admin={admin}
           refresh={refresh}
         />
       )}
       <More query={registry} />
+      <WorkspaceSecrets s={s} admin={admin} />
     </>
   );
 }

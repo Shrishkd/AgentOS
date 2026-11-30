@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { Clock, Globe, Plus, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
-import { request, type HttpParameter, type Session, type Tool, type ToolDefinition } from "./api";
+import { Clock, Globe, KeyRound, Plus, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { request, type HttpAuth, type HttpParameter, type Session, type Tool, type ToolDefinition } from "./api";
 import { Panel, useAction } from "./ui";
 
 /** The inputs a tool accepts, from its JSON schema. */
@@ -91,6 +91,12 @@ function parameter(p: ParameterDraft): Partial<HttpParameter> {
 
 const PLACEHOLDER = /\{([a-z][a-z0-9_]*)\}/g;
 
+/** Where a secret goes, in words: "Bearer token from weather_key". */
+export function authLabel(auth: HttpAuth) {
+  const where = auth.type === "bearer" ? "Bearer token" : auth.type === "header" ? auth.name + " header" : "?" + auth.name;
+  return where + " from " + auth.secret;
+}
+
 function host(url: string) {
   try {
     return new URL(url.replace(PLACEHOLDER, "x")).hostname;
@@ -102,12 +108,14 @@ function host(url: string) {
 export function HttpToolForm({
   s,
   hosts,
+  secrets,
   base,
   done,
   cancel,
 }: {
   s: Session;
   hosts: string[];
+  secrets: string[];
   base?: Tool;
   done: () => void;
   cancel: () => void;
@@ -118,6 +126,9 @@ export function HttpToolForm({
     [parameters, setParameters] = useState<ParameterDraft[]>(d?.http ? d.http.parameters.map(draft) : [blank()]),
     // A GET may ask for approval; every POST needs it, so the box is fixed on for POST.
     [approval, setApproval] = useState(d?.http?.method === "GET" && d.risk === "high"),
+    [authType, setAuthType] = useState<HttpAuth["type"] | "none">(d?.http?.auth?.type ?? "none"),
+    [authSecret, setAuthSecret] = useState(d?.http?.auth?.secret ?? secrets[0] ?? ""),
+    [authName, setAuthName] = useState(d?.http?.auth?.name ?? ""),
     action = useAction();
   const placeholders = [...url.matchAll(PLACEHOLDER)].map((m) => m[1]);
   const missing = placeholders.filter((name) => !parameters.some((p) => p.name.trim() === name));
@@ -137,6 +148,9 @@ export function HttpToolForm({
       requires_approval: method === "POST" || approval,
       timeout_seconds: Number(f.get("timeout")),
       max_output_bytes: Number(f.get("output")) * 1024,
+      ...(authType === "none"
+        ? {}
+        : { auth: { type: authType, secret: authSecret, ...(authType === "bearer" ? {} : { name: authName.trim() }) } }),
     };
     void action.perform(async () => {
       await request(s, "/tools/http", { method: "POST", body: JSON.stringify(body) });
@@ -306,6 +320,52 @@ export function HttpToolForm({
           <Plus size={15} /> Add input
         </button>
       </fieldset>
+      <fieldset className="choice-group">
+        <legend>Authentication</legend>
+        <div className="form-grid">
+          <label>
+            Send a secret
+            <select value={authType} onChange={(e) => setAuthType(e.target.value as typeof authType)}>
+              <option value="none">No authentication</option>
+              <option value="bearer">Bearer token (Authorization header)</option>
+              <option value="header">Custom header</option>
+              <option value="query">Query parameter</option>
+            </select>
+          </label>
+          {authType !== "none" && (
+            <label>
+              Secret
+              <select required value={authSecret} onChange={(e) => setAuthSecret(e.target.value)}>
+                {!secrets.includes(authSecret) && <option value={authSecret}>{authSecret || "Choose a secret"}</option>}
+                {secrets.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {(authType === "header" || authType === "query") && (
+            <label>
+              {authType === "header" ? "Header name" : "Parameter name"}
+              <input
+                required
+                value={authName}
+                onChange={(e) => setAuthName(e.target.value)}
+                pattern="[A-Za-z0-9_\-]{1,64}"
+                placeholder={authType === "header" ? "X-Api-Key" : "appid"}
+              />
+            </label>
+          )}
+        </div>
+        {authType !== "none" && !secrets.length && (
+          <p className="availability warn">Add a secret under Workspace secrets first.</p>
+        )}
+        <p className="hint with-icon">
+          <KeyRound size={15} />
+          <span>The worker adds the secret when it sends the call. The model and reviewers never see it.</span>
+        </p>
+      </fieldset>
       <div className="form-grid">
         <label>
           Timeout (seconds)
@@ -406,6 +466,11 @@ export function HttpToolCard({
             <Clock size={12} /> {d.timeout_seconds}s timeout
           </span>
         )}
+        {http.auth && (
+          <span className="badge tool" title="Sends a workspace secret">
+            <KeyRound size={12} /> {authLabel(http.auth)}
+          </span>
+        )}
       </div>
       <Parameters name={latest.name} schema={d.input_schema} />
       {admin && (
@@ -427,12 +492,14 @@ export function HttpTools({
   s,
   tools,
   hosts,
+  secrets,
   admin,
   refresh,
 }: {
   s: Session;
   tools: Tool[];
   hosts: string[] | undefined;
+  secrets: string[];
   admin: boolean;
   refresh: () => void;
 }) {
@@ -468,6 +535,7 @@ export function HttpTools({
           <HttpToolForm
             s={s}
             hosts={hosts}
+            secrets={secrets}
             base={editing === "new" ? undefined : editing}
             key={editing === "new" ? "new" : editing.id}
             done={() => {

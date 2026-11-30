@@ -151,6 +151,10 @@ const FAILURES: Record<string, string> = {
   tool_http_unavailable: "The tool could not reach its web service.",
   tool_http_busy: "The web service was overloaded or rate-limiting requests, even after one retry for reads.",
   tool_http_response: "The web service sent an unusable reply, such as a redirect, a server error or malformed JSON.",
+  tool_secret_missing:
+    "The HTTP tool names a workspace secret that does not exist. Add it under Tools, Workspace secrets.",
+  tool_secret_unreadable:
+    "The worker could not open the tool's secret, for example after the key pair changed. Set its value again.",
   tool_outcome_unknown:
     "A worker stopped after sending a POST but before saving the reply. AgentOS never sends a write twice, so check the service before running it again.",
   tool_storage_unavailable: "The tool's sample database is unavailable.",
