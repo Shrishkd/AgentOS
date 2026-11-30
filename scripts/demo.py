@@ -290,6 +290,14 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 
+def cli_example(agents: list[str]) -> str:
+    """A first CLI command for the demo's agents: a real model if one is served, else the receipt."""
+    assistant = next((name for name in agents if name.startswith("Demo assistant")), None)
+    if assistant:
+        return f'agentos run "{assistant}" --text "What can you help me with?"'
+    return 'agentos run "Demo receipt" --text "Hello"' if "Demo receipt" in agents else "agentos agents"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", choices=["setup", "token"], default="setup")
@@ -363,6 +371,11 @@ def main() -> None:
     print()
     print("  Paste the tenant ID and token into the dashboard. For a new token later:")
     print("    python scripts/demo.py token")
+    print()
+    print("  Or use the command line (pip install ./cli once):")
+    print(f"    agentos login --url {args.url} --tenant {api.tenant}")
+    print("    " + cli_example(agents_made))
+    print("    agentos listen      receive signed webhooks here as runs finish")
     print()
 
 

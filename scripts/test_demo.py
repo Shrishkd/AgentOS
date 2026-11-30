@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from demo import AGENTS, WEATHER, WEATHER_AGENT, plan, token_expiry
+from demo import AGENTS, WEATHER, WEATHER_AGENT, cli_example, plan, token_expiry
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
@@ -53,3 +53,10 @@ def test_token_expiry_reads_the_exp_claim():
     claims = base64.urlsafe_b64encode(json.dumps({"exp": 2_000_000_000}).encode()).decode().rstrip("=")
     assert token_expiry(f"header.{claims}.signature").timestamp() == 2_000_000_000
     assert token_expiry("not-a-token") is None
+
+
+def test_the_cli_example_prefers_a_real_model():
+    assert cli_example(["Demo receipt", "Demo assistant (openai/gpt-oss-120b)"]) == (
+        'agentos run "Demo assistant (openai/gpt-oss-120b)" --text "What can you help me with?"')
+    assert cli_example(["Demo tool runner", "Demo receipt"]) == 'agentos run "Demo receipt" --text "Hello"'
+    assert cli_example([]) == "agentos agents"
