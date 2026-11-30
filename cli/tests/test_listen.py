@@ -55,6 +55,18 @@ def test_descriptions_name_the_run_and_what_needs_review():
     assert "agentos approve ap-1" in waiting
 
 
+def test_budget_alerts_say_how_much_is_spent():
+    budget = {"period": "2026-12", "threshold_percent": 80, "monthly_limit_usd": "50", "spent_usd": "40.12",
+              "enforcement": "notify", "resets_at": "2027-01-01T00:00:00Z"}
+    line = describe({"type": "budget.threshold_reached", "data": {"budget": budget}})
+    assert line.startswith("budget.threshold_reached") and "80% of $50: $40.12 spent in 2026-12" in line
+    reached = describe({"type": "budget.limit_reached", "data": {"budget": {**budget, "threshold_percent": 100,
+                                                                             "spent_usd": "50.01"}}})
+    assert "$50.01 spent of the $50 limit" in reached and "refused" not in reached
+    stopped = describe({"type": "budget.limit_reached", "data": {"budget": {**budget, "enforcement": "block"}}})
+    assert "refused until 2027-01-01T00:00:00Z" in stopped
+
+
 @pytest.fixture
 def receiver():
     seen = []

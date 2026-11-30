@@ -37,10 +37,20 @@ def verify(secret: str, headers, body: bytes, now: float | None = None) -> bool:
 
 
 def describe(payload: dict) -> str:
-    """One line for a delivery: what happened, to which run and agent."""
+    """One line for a delivery: what happened, to which run and agent, or how much of the budget is spent."""
     kind, data = payload.get("type", "?"), payload.get("data") or {}
     if kind == "webhook.test":
         return "webhook.test  the endpoint receives and verifies deliveries"
+    if kind.startswith("budget."):
+        budget = data.get("budget") or {}
+        spent, limit = budget.get("spent_usd", "?"), budget.get("monthly_limit_usd", "?")
+        if kind == "budget.limit_reached":
+            line = f"{kind:<25} ${spent} spent of the ${limit} limit for {budget.get('period', '')}"
+            if budget.get("enforcement") == "block":
+                line += f"\n{'':>36}runs of real models are refused until {budget.get('resets_at', 'the month ends')}"
+            return line
+        percent, month = budget.get("threshold_percent"), budget.get("period", "")
+        return f"{kind:<25} {percent}% of ${limit}: ${spent} spent in {month}"
     run = data.get("run") or {}
     line = f"{kind:<25} run {str(run.get('id', ''))[:8]}  {run.get('agent_name', '')}"
     if run.get("failure_reason"):
