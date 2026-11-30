@@ -21,6 +21,14 @@ class GetPage(InputModel):
     url: str = Field(min_length=1, max_length=2048)
 
 
+class Clock(InputModel):
+    timezone: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_+\-/]+$")
+
+
+class Article(InputModel):
+    title: str = Field(min_length=1, max_length=256)
+
+
 class Inventory(InputModel):
     category: Literal["hardware", "software"]
     limit: int = Field(default=10, ge=1, le=20, strict=True)
@@ -58,8 +66,12 @@ CATALOG = {tool.name: tool for tool in (
     Tool("text_length", TEXT_TOOL["function"]["description"], TextArgs),
     Tool("calculator", "Evaluate a bounded arithmetic expression with +, -, *, / and parentheses.", Calculation),
     Tool("inventory_lookup", "List items by category in the read-only sample inventory.", Inventory),
+    Tool("current_time", "Return the current date, time and weekday, optionally in an IANA time zone such as "
+         "Asia/Kolkata or America/New_York.", Clock),
     Tool("web_search", "Search English Wikipedia for matching page titles.", Search, "high", 8),
     Tool("http_get", "Read a text resource from www.rfc-editor.org over HTTPS.", GetPage, "high", 8, 65536),
+    Tool("wikipedia_summary", "Read the introduction of an English Wikipedia article by its exact title.",
+         Article, "high", 8),
     Tool("save_report", "Save a structured report to the tenant workspace.", Report, "high"),
 )}
 

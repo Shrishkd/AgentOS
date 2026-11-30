@@ -73,3 +73,25 @@ async def search(query):
         return {"titles": titles}
     except (TypeError, ValueError, KeyError, RecursionError):
         raise ModelFailure("tool_http_response") from None
+
+
+SUMMARY_CHARS = 4000
+
+
+async def summary(title):
+    """The plain-text introduction of one article, following redirects within Wikipedia."""
+    params = urlencode({"action": "query", "prop": "extracts", "exintro": 1, "explaintext": 1, "redirects": 1,
+                        "titles": title, "format": "json", "formatversion": 2})
+    raw = await fetch("https://en.wikipedia.org/w/api.php?" + params, "en.wikipedia.org", 65536)
+    try:
+        page, = json.loads(raw)["query"]["pages"]
+        if page.get("missing") or page.get("invalid"):
+            return {"title": title, "found": False}
+        title, text = page["title"], page["extract"]
+        if not isinstance(title, str) or not isinstance(text, str) or "\x00" in text + title:
+            raise ValueError()
+        text = text.strip()
+        return {"title": title, "found": True, "summary": text[:SUMMARY_CHARS],
+                "truncated": len(text) > SUMMARY_CHARS}
+    except (TypeError, ValueError, KeyError, RecursionError, AttributeError):
+        raise ModelFailure("tool_http_response") from None

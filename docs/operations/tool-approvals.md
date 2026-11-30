@@ -51,9 +51,11 @@ if ($reportId) { Invoke-RestMethod -Uri "$root/reports/$reportId" -Headers $head
 | `text_length` | Counts Unicode code points. Existing version-1 grants remain usable. | Low risk |
 | `calculator` | Evaluates bounded arithmetic using numbers, parentheses and the four basic operators. | Low risk |
 | `inventory_lookup` | Lists hardware or software from a read-only sample SQLite database. Accepts a category and an optional row limit. | Low risk |
+| `current_time` | Returns the current UTC and local time and weekday, optionally in an IANA time zone such as `Asia/Kolkata`. An unknown zone fails with `unknown_timezone`. | Low risk |
 | `save_report` | Saves a title and sections to the run's tenant. The step UUID identifies the report. | Approval required |
 | `web_search` | Returns up to five English Wikipedia page titles for the approved query. | Approval required |
 | `http_get` | Reads a bounded UTF-8 response from the approved HTTPS URL on `www.rfc-editor.org`. | Approval required |
+| `wikipedia_summary` | Returns up to 4,000 characters of an English Wikipedia article's introduction, following redirects, or `found: false`. | Approval required |
 
 The dashboard's **Tools** page lists every deployed tool with its inputs, timeout, output limit and whether it needs approval. Tenant administrators install, disable and re-enable tools there. Through the API, use `GET /tools/catalog` to inspect the deployed schemas, timeouts, output limits and risks. A tenant administrator registers a version with `POST /tools` and can disable it with `PATCH /tools/{id}` and `{"enabled":false}`. Grant the registered ID when publishing an agent version. The worker advertises only enabled, recognized, granted versions to the model.
 

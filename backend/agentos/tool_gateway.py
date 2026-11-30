@@ -6,6 +6,8 @@ import json
 import math
 import operator
 import sqlite3
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import ValidationError
 from sqlalchemy import text
@@ -87,6 +89,17 @@ async def text_length(operation_id, args):
     return {"length": len(args.text)}
 
 
+def current_time(args, now=None):
+    now = now or datetime.now(UTC)
+    try:
+        zone = ZoneInfo(args.timezone) if args.timezone else UTC
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ModelFailure("unknown_timezone") from None
+    local = now.astimezone(zone)
+    return {"utc": now.isoformat(timespec="seconds"), "local": local.isoformat(timespec="seconds"),
+            "timezone": args.timezone or "UTC", "weekday": local.strftime("%A")}
+
+
 def bounded(tool, result):
     if len(compact(result).encode()) > tool.output_bytes:
         raise ModelFailure("tool_output_too_large")
@@ -113,6 +126,10 @@ async def read_tool(tool, step_id, args):
                 result = await text_length(step_id, args)
             elif tool.name == "calculator":
                 result = calculate(args.expression)
+            elif tool.name == "current_time":
+                result = current_time(args)
+            elif tool.name == "wikipedia_summary":
+                result = await tool_egress.summary(args.title)
             elif tool.name == "inventory_lookup":
                 result = await asyncio.to_thread(sample_database.lookup, args)
             elif tool.name == "web_search":
