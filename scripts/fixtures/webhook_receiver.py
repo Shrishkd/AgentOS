@@ -1,7 +1,8 @@
 """A webhook receiver used only in the disposable test network. It records every delivery as received.
 
-POST /ok answers 204, /flaky answers 500 the first time it sees a webhook-id and 200 after that, and
-/gone answers 410. GET /received returns the recorded deliveries for the checks to verify.
+POST /ok and paths under it, such as /ok/budget, answer 204. /gone answers 410, and any other path
+answers 500 the first time it sees a webhook-id and 200 after that. GET /received returns the recorded
+deliveries for the checks to verify.
 """
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +22,10 @@ class Handler(BaseHTTPRequestHandler):
                              "headers": {k.lower(): v for k, v in self.headers.items() if k.lower().startswith("webhook-")}})
             first = (self.path, message) not in seen
             seen.add((self.path, message))
-        status = {"/ok": 204, "/gone": 410}.get(self.path, 500 if first else 200)
+        if self.path == "/ok" or self.path.startswith("/ok/"):
+            status = 204
+        else:
+            status = 410 if self.path == "/gone" else 500 if first else 200
         self.send_response(status)
         self.send_header("Content-Length", "0")
         self.end_headers()

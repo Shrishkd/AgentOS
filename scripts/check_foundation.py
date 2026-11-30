@@ -22,6 +22,7 @@ from check_secrets import check_secrets
 from check_mcp import check_mcp
 from check_webhooks import check_webhooks
 from check_cli import check_cli
+from check_budgets import check_budgets
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -122,6 +123,7 @@ def main(browser: bool, observability: bool, benchmark_report: Path | None = Non
         check_mcp(base, run_path, token, compose, sql, browser)
         check_webhooks(base, run_path, token, compose, sql, browser)
         check_cli(base, run_path, token, compose, sql)
+        check_budgets(base, run_path, token, compose, sql, browser)
         check_workers(base, run_path, token, compose, sql)
         recovery = check_recovery(base, run_path, token, remote, compose, sql)
         if benchmark_report:
