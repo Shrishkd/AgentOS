@@ -227,13 +227,15 @@ const clip = (text: string, size = 90) => (text.length > size ? text.slice(0, si
 
 /** One readable line per step: the tool a model proposed, its final answer, or a tool's output. */
 export function stepSummary(step: Pick<Step, "kind" | "result">): string {
-  const result = step.result as { kind?: string; name?: string; arguments?: Record<string, unknown>; answer?: string };
-  if (step.kind === "model" && result?.kind === "tool") {
-    const args = Object.entries(result.arguments ?? {})
+  type Call = { name?: string; arguments?: Record<string, unknown> };
+  const result = step.result as Call & { kind?: string; answer?: string; calls?: Call[] };
+  const call = (c: Call) =>
+    `${c.name}(${Object.entries(c.arguments ?? {})
       .map(([k, v]) => k + ": " + JSON.stringify(v))
-      .join(", ");
-    return clip(`Calls ${result.name}(${args})`);
-  }
+      .join(", ")})`;
+  if (step.kind === "model" && result?.kind === "tool") return clip("Calls " + call(result));
+  if (step.kind === "model" && result?.kind === "tools")
+    return clip(`Calls ${result.calls?.length} tools: ` + (result.calls ?? []).map(call).join(", "));
   if (step.kind === "model" && result?.kind === "final") return clip("Answer: " + result.answer);
   return clip(JSON.stringify(step.result));
 }
