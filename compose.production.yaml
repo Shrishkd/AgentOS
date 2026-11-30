@@ -72,6 +72,8 @@ services:
     environment:
       AGENTOS_TOKEN_ISSUER: ${AGENTOS_TOKEN_ISSUER:?set the trusted issuer}
       AGENTOS_TOKEN_AUDIENCE: ${AGENTOS_TOKEN_AUDIENCE:?set the audience}
+      # No local webhook receivers unless the operator names them.
+      AGENTOS_WEBHOOK_LOCAL_HOSTS: ${AGENTOS_WEBHOOK_LOCAL_HOSTS:-}
     volumes:
       - ${AGENTOS_SECRET_DIR:?}/api:/secrets/api:ro
       - ${AGENTOS_SECRET_DIR:?}/identity:/keys/public:ro
@@ -89,8 +91,10 @@ services:
   worker:
     <<: *app
     networks: [state, egress]
+    extra_hosts: !reset []
     environment:
       AGENTOS_MODEL_API_KEY_FILE: ${AGENTOS_MODEL_API_KEY_FILE:-}
+      AGENTOS_WEBHOOK_LOCAL_HOSTS: ${AGENTOS_WEBHOOK_LOCAL_HOSTS:-}
     volumes:
       - ${AGENTOS_SECRET_DIR:?}/worker:/secrets/runtime:ro
       - ${AGENTOS_SECRET_DIR:?}/worker:/keys/secrets:ro

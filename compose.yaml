@@ -137,6 +137,10 @@ services:
       AGENTOS_HEALTH_TIMEOUT_SECONDS: ${AGENTOS_HEALTH_TIMEOUT_SECONDS:-2}
       # Hosts that workspace HTTP tools may call. Set it to an empty value to allow none.
       AGENTOS_TOOL_HOSTS: ${AGENTOS_TOOL_HOSTS-api.open-meteo.com,mcp.deepwiki.com}
+      # Where webhooks may be delivered. Public hosts need HTTPS and public addresses. Local hosts may
+      # use http:// and private addresses; host.docker.internal lets `agentos listen` receive on this machine.
+      AGENTOS_WEBHOOK_HOSTS: ${AGENTOS_WEBHOOK_HOSTS-}
+      AGENTOS_WEBHOOK_LOCAL_HOSTS: ${AGENTOS_WEBHOOK_LOCAL_HOSTS-host.docker.internal}
     volumes:
       - api-secret:/secrets/api:ro
       - issuer-public:/keys/public:ro
@@ -184,9 +188,13 @@ services:
       AGENTOS_MODEL_INPUT_USD_PER_MILLION: ${AGENTOS_MODEL_INPUT_USD_PER_MILLION:-}
       AGENTOS_MODEL_OUTPUT_USD_PER_MILLION: ${AGENTOS_MODEL_OUTPUT_USD_PER_MILLION:-}
       AGENTOS_TOOL_HOSTS: ${AGENTOS_TOOL_HOSTS-api.open-meteo.com,mcp.deepwiki.com}
+      AGENTOS_WEBHOOK_HOSTS: ${AGENTOS_WEBHOOK_HOSTS-}
+      AGENTOS_WEBHOOK_LOCAL_HOSTS: ${AGENTOS_WEBHOOK_LOCAL_HOSTS-host.docker.internal}
       # Set only when AGENTOS_MODEL_KEY_PATH names a key file, so keyless servers such as Ollama still work.
       AGENTOS_MODEL_API_KEY_FILE: ${AGENTOS_MODEL_KEY_PATH:+/run/secrets/model_api_key}
     secrets: [model_api_key]
+    # Docker Desktop defines this name already; Linux engines need the mapping.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - worker-secret:/secrets/runtime:ro
       - secrets-private:/keys/secrets:ro
