@@ -61,24 +61,49 @@ AGENTS = [
 ]
 
 
-def real_model_agent(model: str) -> dict:
+# A workspace HTTP tool. Open-Meteo is free, needs no key and is on the local stack's allow-list.
+WEATHER = {
+    "name": "weather_now",
+    "description": "Current temperature in Celsius and wind speed in km/h at a latitude and longitude.",
+    "method": "GET",
+    "url": "https://api.open-meteo.com/v1/forecast?current=temperature_2m,wind_speed_10m",
+    "parameters": [
+        {"name": "latitude", "type": "number", "minimum": -90, "maximum": 90, "description": "Decimal degrees"},
+        {"name": "longitude", "type": "number", "minimum": -180, "maximum": 180, "description": "Decimal degrees"},
+    ],
+}
+WEATHER_HOST = "api.open-meteo.com"
+
+WEATHER_AGENT = {
+    "name": "Demo web service",
+    "description": "Mock model that calls weather_now, a workspace HTTP tool backed by Open-Meteo.",
+    "version": {"instructions": "Call the requested tool, then report its result.",
+                "provider": "mock", "model": "deterministic", "tools": ["weather_now"]},
+    "runs": [{"tool_call": {"name": "weather_now", "arguments": {"latitude": 35.68, "longitude": 139.69}}}],
+}
+
+
+def real_model_agent(model: str, weather: bool = False) -> dict:
+    tools = ["calculator", "text_length", "current_time"] + (["weather_now"] if weather else [])
+    runs = [{"request": "Use the calculator tool to compute 17 * 23."},
+            {"request": "Use the text_length tool to count the characters in strawberry."},
+            {"request": "Using the tools, what is the time in Tokyo right now, and what is 12 * 12?"}]
+    if weather:
+        runs.append({"request": "Use the weather_now tool: what is the weather in Tokyo right now?"})
     return {
         "name": f"Demo assistant ({model})"[:128],
         "description": "A real model that decides which granted tool each step needs.",
         "version": {"instructions": ("You are a helpful assistant. Use the granted tools when they help. "
                                      "After a tool responds, answer with the result in one short sentence."),
-                    "provider": "openai-compatible", "model": model,
-                    "tools": ["calculator", "text_length", "current_time"], "per_turn": 3},
-        "runs": [{"request": "Use the calculator tool to compute 17 * 23."},
-                 {"request": "Use the text_length tool to count the characters in strawberry."},
-                 {"request": "Using the tools, what is the time in Tokyo right now, and what is 12 * 12?"}],
+                    "provider": "openai-compatible", "model": model, "tools": tools, "per_turn": 3},
+        "runs": runs,
     }
 
 
-def plan(models: list[dict]) -> list[dict]:
-    """The fixed agents, plus one for each remote model a healthy worker serves."""
+def plan(models: list[dict], weather: bool = False) -> list[dict]:
+    """The fixed agents, the HTTP tool agent when weather_now exists, and one per served remote model."""
     remote = [m["model"] for m in models if m["provider"] == "openai-compatible" and m["workers"] > 0]
-    return AGENTS + [real_model_agent(model) for model in remote]
+    return AGENTS + ([WEATHER_AGENT] if weather else []) + [real_model_agent(model, weather) for model in remote]
 
 
 def token_expiry(token: str) -> datetime | None:
@@ -171,6 +196,16 @@ def install_tools(api: Api) -> dict[str, str]:
     return installed
 
 
+def define_http_tools(api: Api) -> dict[str, str]:
+    """Define weather_now when the deployment allows its host. Saving it again reuses the same version."""
+    if WEATHER_HOST not in api.ok("GET", "/tools/http-hosts")["hosts"]:
+        return {}
+    row = api.ok("POST", "/tools/http", WEATHER)
+    if not row["enabled"]:
+        row = api.ok("PATCH", f"/tools/{row['id']}", {"enabled": True})
+    return {WEATHER["name"]: row["id"]}
+
+
 def ensure_agent(api: Api, spec: dict, tools: dict[str, str], agents: dict[str, dict]) -> tuple[str, str]:
     """Reuse the named agent and a matching published version, or create them."""
     agent = agents.get(spec["name"]) or api.ok("POST", "/agents", {"name": spec["name"],
@@ -230,12 +265,15 @@ def main() -> None:
     runs = []
     agents_made = []
     real_model = False
+    tools = {}
     if args.command == "setup":
         tools = install_tools(api)
+        tools.update(define_http_tools(api))
+        weather = "weather_now" in tools
         models = api.ok("GET", "/models")["items"]
-        real_model = any(s["version"]["provider"] == "openai-compatible" for s in plan(models))
+        real_model = any(s["version"]["provider"] == "openai-compatible" for s in plan(models, weather))
         existing = {a["name"]: a for a in api.pages("/agents")}
-        for spec in plan(models):
+        for spec in plan(models, weather):
             agent_id, version_id = ensure_agent(api, spec, tools, existing)
             agents_made.append(spec["name"])
             for body in [] if args.no_runs else spec["runs"]:
@@ -262,6 +300,9 @@ def main() -> None:
         for run in runs:
             note = "  <- approve it in the Approvals inbox" if run["status"] == "WAITING_FOR_APPROVAL" else ""
             print(f"  {run['agent']:<{width}}  {run['status'].lower():<21} {args.url}/runs/{run['id']}{note}")
+    if args.command == "setup" and "weather_now" not in tools:
+        print()
+        print(f"  {WEATHER_HOST} is not in AGENTOS_TOOL_HOSTS, so the demo skipped the HTTP tool agent.")
     if args.command == "setup" and not real_model:
         print()
         print("  No worker serves a real model, so the demo skipped the LLM agent.")

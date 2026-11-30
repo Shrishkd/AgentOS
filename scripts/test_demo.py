@@ -1,7 +1,11 @@
 import base64
 import json
+import sys
+from pathlib import Path
 
-from demo import AGENTS, plan, token_expiry
+from demo import AGENTS, WEATHER, WEATHER_AGENT, plan, token_expiry
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 
 def test_real_model_agent_only_for_models_a_healthy_worker_serves():
@@ -11,18 +15,31 @@ def test_real_model_agent_only_for_models_a_healthy_worker_serves():
     names = [agent["name"] for agent in plan(models)]
     assert names == [a["name"] for a in AGENTS] + ["Demo assistant (llama3.2:3b)"]
     assert plan(models[:1]) == AGENTS
+    assert plan(models[:1], weather=True) == AGENTS + [WEATHER_AGENT]
+    assistant = plan(models, weather=True)[-1]
+    assert "weather_now" in assistant["version"]["tools"] and len(assistant["runs"]) == 4
 
 
 def test_demo_agents_only_use_deployed_tools_and_valid_limits():
     deployed = {"text_length", "calculator", "inventory_lookup", "web_search", "http_get", "save_report",
-                "current_time", "wikipedia_summary"}
-    for agent in plan([{"provider": "openai-compatible", "model": "m", "workers": 1, "slots": 1}]):
+                "current_time", "wikipedia_summary", WEATHER["name"]}
+    for agent in plan([{"provider": "openai-compatible", "model": "m", "workers": 1, "slots": 1}], weather=True):
         assert set(agent["version"]["tools"]) <= deployed
         assert agent["runs"] and len(agent["name"]) <= 128
         assert agent["version"]["provider"] != "builtin" or not agent["version"]["tools"]
         assert 1 <= agent["version"].get("per_turn", 1) <= 8
         for run in agent["runs"]:
             assert len(run.get("tool_calls", [])) <= agent["version"].get("per_turn", 1)
+
+
+def test_the_weather_tool_is_a_valid_definition():
+    from agentos.http_tools import HttpToolInput
+    spec = HttpToolInput.model_validate(WEATHER)
+    url, body = spec.request({"latitude": 35.68, "longitude": 139.69})
+    assert url == ("https://api.open-meteo.com/v1/forecast?current=temperature_2m%2Cwind_speed_10m"
+                   "&latitude=35.68&longitude=139.69") and body is None
+    for run in WEATHER_AGENT["runs"]:
+        spec.arguments().model_validate(run["tool_call"]["arguments"])
 
 
 def test_token_expiry_reads_the_exp_claim():
