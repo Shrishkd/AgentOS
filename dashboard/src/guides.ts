@@ -31,6 +31,8 @@ export const TOOL_EXAMPLES: Record<string, Record<string, unknown>> = {
   web_search: { query: "Durable execution" },
   http_get: { url: "https://www.rfc-editor.org/rfc/rfc2606.txt" },
   save_report: { title: "Weekly update", sections: ["All scheduled jobs completed."] },
+  current_time: { timezone: "Asia/Tokyo" },
+  wikipedia_summary: { title: "Write-ahead logging" },
 };
 
 const MODEL_PROMPTS: Record<string, string> = {
@@ -40,6 +42,8 @@ const MODEL_PROMPTS: Record<string, string> = {
   web_search: "Use the web_search tool to find pages about durable execution.",
   http_get: "Use the http_get tool to read https://www.rfc-editor.org/rfc/rfc2606.txt and summarize it.",
   save_report: "Use the save_report tool to save a weekly update saying all scheduled jobs completed.",
+  current_time: "Use the current_time tool to tell me the time in Tokyo.",
+  wikipedia_summary: "Use the wikipedia_summary tool to explain write-ahead logging in two sentences.",
 };
 
 export interface Example {
@@ -47,9 +51,11 @@ export interface Example {
   input: Record<string, unknown>;
 }
 
-/** Inputs that exercise a version: one per granted tool, plus a plain request. */
-export function inputExamples(provider: string, tools: string[]): Example[] {
+/** Inputs that exercise a version: one per granted tool, a plain request, and, when the
+ * version allows several calls per turn, one input that uses up to three tools at once. */
+export function inputExamples(provider: string, tools: string[], perTurn = 1): Example[] {
   if (provider === "builtin") return [{ label: "Any JSON", input: { text: "hello" } }];
+  const several = perTurn > 1 ? tools.slice(0, Math.min(3, perTurn)) : [];
   if (provider === "mock") {
     const examples: Example[] = [{ label: "Echo the input", input: { text: "hello" } }];
     for (const name of tools)
@@ -58,13 +64,27 @@ export function inputExamples(provider: string, tools: string[]): Example[] {
           ? { label: "Count text", input: { count_text: "strawberry" } }
           : { label: "Call " + name, input: { tool_call: { name, arguments: TOOL_EXAMPLES[name] ?? {} } } },
       );
+    if (several.length > 1)
+      examples.push({
+        label: "Call " + several.length + " tools at once",
+        input: { tool_calls: several.map((name) => ({ name, arguments: TOOL_EXAMPLES[name] ?? {} })) },
+      });
     return examples;
   }
+  const prompts = several.filter((name) => MODEL_PROMPTS[name]);
   return [
     { label: "Ask a question", input: { request: "Explain what a checkpoint is in one sentence." } },
     ...tools
       .filter((name) => MODEL_PROMPTS[name])
       .map((name) => ({ label: "Use " + name, input: { request: MODEL_PROMPTS[name] } })),
+    ...(prompts.length > 1
+      ? [
+          {
+            label: "Use " + prompts.length + " tools at once",
+            input: { request: "Answer each part, calling the tools together: " + prompts.join(" ") },
+          },
+        ]
+      : []),
   ];
 }
 
@@ -91,6 +111,9 @@ const FAILURES: Record<string, string> = {
   model_outcome_unknown: "A worker stopped after the model replied but before saving it. The call is kept as unknown.",
   lease_attempts_exhausted: "Workers stopped during this run three times.",
   tool_not_permitted: "The agent called a tool this version is not granted, or the tool is disabled.",
+  too_many_tool_calls:
+    "The model proposed more tool calls in one turn than this version allows. Raise its tool calls per turn.",
+  unknown_timezone: "The current_time tool did not recognize the time zone. Use an IANA name such as Asia/Kolkata.",
   invalid_tool_arguments: "The agent called a tool with arguments that do not match its schema.",
   invalid_expression: "The calculator could not evaluate the expression.",
   tool_timeout: "The tool did not finish in time.",

@@ -31,7 +31,13 @@ export interface Version {
   instructions: string;
   provider: string;
   model: string;
-  limits: { max_steps: number; max_tokens: number; timeout_seconds: number; max_cost_usd: number | null };
+  limits: {
+    max_steps: number;
+    max_tokens: number;
+    timeout_seconds: number;
+    max_cost_usd: number | null;
+    max_tool_calls_per_turn?: number;
+  };
   tool_version_ids: string[];
 }
 export interface Run {
