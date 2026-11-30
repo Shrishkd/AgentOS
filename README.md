@@ -4,13 +4,33 @@ AgentOS is a runtime under development for long-running AI agents. Its design pi
 
 **Phase 10 · Deployment.** The production Compose release serves HTTPS, drains workers during upgrades, routes operational alerts and recovers interrupted runs from PostgreSQL base backups and archived WAL. [Deployment and recovery runbook](docs/operations/production.md) · [Performance measurements](benchmarks/results.md)
 
-Start the local stack with Grafana, Prometheus and Jaeger from this directory.
+## Quick start
+
+You need Docker with Compose v2 and Python 3.12 or newer. The same commands work in PowerShell, bash and zsh. Run them from this directory, using `python3` where `python` is not available.
 
 ```sh
-docker compose -f compose.yaml -f compose.observability.yaml up -d --build
+docker compose -f compose.yaml -f compose.observability.yaml up -d --build --wait
+python scripts/demo.py
 ```
 
-Open the workspace and connect with a tenant ID and bearer token. In **Agents**, create an agent, save and publish a version, then start a run. Follow its live timeline, inspect step results, review protected actions, and compare model and tool usage. **System health** is available before sign-in. [Dashboard](http://127.0.0.1:8080) · [Get local credentials](docs/operations/first-run.md) · [API reference](http://127.0.0.1:8080/docs)
+The demo script creates a `demo` tenant with an admin login, installs every built-in tool, adds sample agents and starts a few runs. One run waits for your approval. It prints a tenant ID and a 30-minute access token. Open the [dashboard](http://127.0.0.1:8080), paste both, and tick **Keep me connected in this browser tab** to survive reloads. When the token expires, `python scripts/demo.py token` prints a new one.
+
+If a worker serves a real model, the script also creates an agent that uses it. [Connect Ollama or another model server](docs/operations/model-runtime.md)
+
+In the dashboard:
+
+- **Overview** shows this week's runs, the success rate, active work, pending approvals and capacity.
+- **Agents** creates an agent and guides you through its first version: provider, model, limits and tool grants. The model sees only granted tools and decides which one each step needs. **Start run** offers example inputs for each granted tool.
+- **Runs** follow a live timeline. They show the answer, each model and tool step, and a plain-language explanation when something fails.
+- **Approvals** holds protected tool calls until a reviewer approves or rejects the exact arguments.
+- **Tools** installs and disables tools. **Usage & analytics** charts runs by outcome and token use per model.
+- **System health** is available before sign-in.
+
+[Dashboard](http://127.0.0.1:8080) · [Manual setup and API walkthrough](docs/operations/first-run.md) · [API reference](http://127.0.0.1:8080/docs) · [Grafana](http://127.0.0.1:3000) · [Jaeger](http://127.0.0.1:16686)
+
+Stop the stack with `docker compose down`. Data and passwords stay in Docker volumes. `docker compose down -v` erases them.
+
+## Design and operations
 
 Workers resume interrupted model runs from committed checkpoints. The recovery suite kills service processes at known boundaries and verifies the replacement worker's output, attempts and usage. [Recovery walkthrough](docs/operations/worker-failure-runbook.md#verify-checkpoint-recovery)
 

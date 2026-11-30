@@ -1,6 +1,8 @@
 # Register an agent and submit a run
 
-From the repository root, start the local stack and build the operator image. The operator is a Compose profile for administrative tasks. It provisions a tenant membership and issues short-lived local development tokens. The API receives only the public verification key. The following examples use PowerShell.
+**Fastest path:** run `python scripts/demo.py` after starting the stack. It creates a tenant, an admin token, tools, sample agents and runs, and prints the credentials for the dashboard. `python scripts/demo.py token` issues a new token later. The rest of this page does the same steps by hand.
+
+From the repository root, start the local stack and build the operator image. The operator is a Compose profile for administrative tasks. It provisions a tenant membership and issues short-lived local development tokens. The API receives only the public verification key. The examples use PowerShell. Bash equivalents follow in [Bash and zsh](#bash-and-zsh).
 
 ```powershell
 docker compose up --build -d --wait
@@ -53,6 +55,33 @@ Invoke-RestMethod -Uri "$rootUrl/workers" -Headers $headers
 A successful submission returns 201 and the queued run. An identical retry returns 200 and the same ID, including after version deactivation. Changing the input under the same key returns 409. The timeline begins with CREATED and QUEUED. To cancel queued work, post to `/runs/{id}/cancel`; both cancellation transitions appear in history.
 
 Poll the run until it reaches SUCCEEDED. A receipt worker computes SHA-256 over the UTF-8 JSON input with sorted keys, compact separators and unescaped Unicode. The result identifies the worker and attempt. This built-in handler uses no model credentials and accepts no tool grants.
+
+## Bash and zsh
+
+The same walkthrough with `curl`. `python3` extracts fields from the JSON responses, so no extra tools are needed.
+
+```sh
+docker compose up --build -d --wait
+docker compose build operator
+tenant_id=$(docker compose run --rm --no-deps -T operator grant --tenant workshop --subject developer-one --role developer | tr -d '\r')
+token=$(docker compose run --rm --no-deps -T operator token --subject developer-one | tr -d '\r')
+root="http://127.0.0.1:8080/v1/tenants/$tenant_id"
+api() { curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" "$@"; }
+field() { python3 -c "import json,sys; print(json.load(sys.stdin)['$1'])"; }
+
+agent_id=$(api -X POST "$root/agents" -d '{"name":"Reporter"}' | field id)
+version_id=$(api -X POST "$root/agents/$agent_id/versions" -d '{"instructions":"Return a receipt for the submitted input.",
+  "provider":"builtin","model":"receipt","tool_version_ids":[],
+  "limits":{"max_steps":5,"max_tokens":2048,"timeout_seconds":3600}}' | field id)
+api -X POST "$root/agents/$agent_id/versions/$version_id/publish" > /dev/null
+
+run_id=$(api -X POST "$root/runs" -H "Idempotency-Key: $(python3 -c 'import uuid; print(uuid.uuid4())')" \
+  -d "{\"agent_version_id\":\"$version_id\",\"input\":{\"text\":\"A worker recovered its checkpoint.\"}}" | field id)
+api "$root/runs/$run_id"
+api "$root/runs/$run_id/events"
+```
+
+Use `curl -N -H "Accept: text/event-stream" ...` on `/runs/{id}/events` to tail the live stream instead.
 
 ## Tenant identity and storage
 

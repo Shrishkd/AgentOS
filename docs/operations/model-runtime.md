@@ -74,6 +74,19 @@ $env:AGENTOS_MODEL_OUTPUT_USD_PER_MILLION = '0'
 docker compose up -d --build --scale worker=2 --wait
 ```
 
+The simplest lasting setup is a root `.env` file, which Compose reads in every shell:
+
+```sh
+AGENTOS_MODEL_BASE_URL=http://host.docker.internal:11434/v1
+AGENTOS_REMOTE_MODEL=qwen3:0.6b
+AGENTOS_MODEL_TIMEOUT_SECONDS=120
+AGENTOS_MODEL_TOKEN_PARAMETER=max_tokens
+AGENTOS_MODEL_INPUT_USD_PER_MILLION=0
+AGENTOS_MODEL_OUTPUT_USD_PER_MILLION=0
+```
+
+In bash or zsh, `export` the same variables before `docker compose up -d --build --scale worker=2 --wait`. On Linux without Docker Desktop, `host.docker.internal` does not resolve by default. Start Ollama with `OLLAMA_HOST=0.0.0.0` and use the Docker bridge gateway instead, usually `http://172.17.0.1:11434/v1`. The dashboard's model field lists the models that healthy workers serve, which confirms the setting took effect. `python scripts/demo.py` then adds an agent for that model.
+
 Reuse `$versions`, `$toolId`, `$headers` and `$rootUrl` from the text-counter walkthrough above. Publish a separate version for the local model, submit a request and inspect its persisted steps.
 
 ```powershell
