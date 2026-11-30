@@ -39,6 +39,7 @@ Open **Tools** as a tenant administrator and choose **Define HTTP tool**, or cal
 | `requires_approval` | Makes a reviewer approve each GET call. Every POST needs approval regardless. |
 | `timeout_seconds` | 1 to 10, default 5. |
 | `max_output_bytes` | 256 to 65,536, default 16,384. |
+| `auth` | Optional. Sends a workspace secret: `{"type": "bearer", "secret": "name"}`, `{"type": "header", "secret": "name", "name": "X-Api-Key"}` or `{"type": "query", "secret": "name", "name": "appid"}`. [Send an API key](#send-an-api-key) |
 
 ### How inputs become a request
 
@@ -64,7 +65,30 @@ Disabling a tool version stops every agent version that grants it, at the next c
 - **POST is sent at most once.** It is never retried. If a worker stops after sending a POST and before saving the reply, the next attempt fails the run with `tool_outcome_unknown` instead of sending it again. Check the service before you run the agent again.
 - **Approval.** A reviewer sees the exact arguments in the [approval inbox](tool-approvals.md) before a POST or a protected GET is sent. Calls with an unusable path value, or to a host that is no longer allowed, are refused before anyone is asked.
 
-HTTP tools cannot send credentials yet. Use services that need no key, or a key-less endpoint of your own.
+## Send an API key
+
+A service that needs a key gets it from a workspace secret. A tenant administrator saves the value once, under **Tools**, **Workspace secrets**, or with `PUT /secrets/{name}` and `{"value": "..."}`. The tool definition names the secret and says where to send it:
+
+| `auth.type` | The request carries |
+| --- | --- |
+| `bearer` | `Authorization: Bearer <value>` |
+| `header` | `<name>: <value>`, for example `X-Api-Key`. Headers that AgentOS sets itself, such as `Host` or `Content-Type`, are refused. |
+| `query` | `?<name>=<value>`, for example `appid`. The name may not clash with an input or the URL's fixed query. |
+
+```json
+"auth": {"type": "query", "secret": "openweather_key", "name": "appid"}
+```
+
+A definition can only name a secret that exists, and it stores the name, never the value. Replacing a secret's value takes effect at the next call, with no new tool version. Deleting it makes every tool that uses it fail with `tool_secret_missing`, before anything is sent. The secrets list shows which enabled tools use each secret.
+
+How a value is protected:
+
+- **Write-only for the API.** Values are 1 to 4,096 printable ASCII characters. The API encrypts each value with the workers' public key as it saves it. It never returns a value, and its database role has no privilege on the encrypted column.
+- **Opened only by workers.** A worker opens the value with its private key only while it sends the call. The value is never written to steps, checkpoints, approvals, events or logs. The model and reviewers see the tool's inputs, never the secret.
+- **Bound to its name.** Each encrypted value is bound to its tenant and secret name. Copying it to another name or tenant makes the call fail with `tool_secret_unreadable`.
+- **Redacted from replies.** If a service echoes the value back, the worker replaces it with `[secret]` before the model or the step history sees the reply.
+
+The local Compose stack creates the key pair on first start, in the `secrets-private` (workers) and `secrets-public` (API) volumes. Production deployments provision it with the other credentials. [Production](production.md)
 
 ## Try it
 
@@ -76,4 +100,4 @@ With the local stack running and the default allow-list, define `weather_now` fr
 
 The run's step list shows the tool result from Open-Meteo. With a real model, grant the tool and ask *"What is the weather in Tokyo right now?"*. The model chooses the coordinates. `python scripts/demo.py` defines `weather_now` for you when `api.open-meteo.com` is allowed.
 
-`python scripts/check_foundation.py` checks definitions, versions, grants, refusal of a private address, argument checks, POST approval and at-most-once delivery without leaving your machine. With `--browser` it also defines and edits a tool in the dashboard.
+`python scripts/check_foundation.py` checks definitions, versions, grants, refusal of a private address, argument checks, POST approval and at-most-once delivery without leaving your machine. It also checks secrets: administrator-only writes, no value in any response, no ciphertext for the API's database role, opening in the worker, binding to tenant and name, and deletion. With `--browser` it also defines and edits a tool and a secret in the dashboard.
