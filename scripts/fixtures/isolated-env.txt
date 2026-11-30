@@ -1,0 +1,2 @@
+# Disposable test stacks read this instead of the repository .env, so local settings
+# such as AGENTOS_MODEL_TOKEN_PARAMETER for Ollama never change what the checks exercise.

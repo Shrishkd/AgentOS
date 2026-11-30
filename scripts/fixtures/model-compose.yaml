@@ -4,6 +4,10 @@ services:
     command: ["python", "/fixture.py"]
     volumes:
       - ./scripts/fixtures/model_server.py:/fixture.py:ro
+    networks:
+      default:
+        # An allowed tool host that resolves to a private Docker address, which egress must refuse.
+        aliases: [api.fixture.test]
   worker:
     init: true
     volumes:
@@ -14,11 +18,14 @@ services:
       AGENTOS_MODEL_TIMEOUT_SECONDS: "1"
       AGENTOS_MODEL_INPUT_USD_PER_MILLION: "1"
       AGENTOS_MODEL_OUTPUT_USD_PER_MILLION: "2"
+      AGENTOS_TOOL_HOSTS: api.fixture.test,api.open-meteo.com
   publisher:
     init: true
     volumes:
       - ./scripts/fixtures/crash_process.py:/crash_process.py:ro
   api:
     init: true
+    environment:
+      AGENTOS_TOOL_HOSTS: api.fixture.test,api.open-meteo.com
     volumes:
       - ./scripts/fixtures/crash_process.py:/crash_process.py:ro

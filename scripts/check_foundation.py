@@ -17,6 +17,7 @@ from check_models import check_models
 from check_observability import check_observability
 from check_recovery import check_recovery
 from check_approvals import check_approvals
+from check_http_tools import check_http_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,7 +51,8 @@ def main(browser: bool, observability: bool, benchmark_report: Path | None = Non
 
     def compose(*args: str, capture: bool = False, stdin: str | None = None) -> str:
         result = subprocess.run(
-            ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
+            ["docker", "compose", "-p", project, "--env-file", str(ROOT / "scripts/fixtures/isolated-env.txt"),
+             "-f", str(ROOT / "compose.yaml"),
              "-f", str(ROOT / "scripts/fixtures/model-compose.yaml"), *monitoring, *args],
             cwd=ROOT, env=env, check=True, input=stdin.encode("utf-8") if stdin is not None else None,
             stdout=subprocess.PIPE if capture else None,
@@ -111,6 +113,7 @@ def main(browser: bool, observability: bool, benchmark_report: Path | None = Non
                                 "AGENTOS_DASHBOARD_TOKEN": dashboard_token}, check=True)
             compose("stop", "publisher", "worker")
         check_approvals(base, run_path, token, compose, sql, browser)
+        check_http_tools(base, run_path, token, compose, sql, browser)
         check_workers(base, run_path, token, compose, sql)
         recovery = check_recovery(base, run_path, token, remote, compose, sql)
         if benchmark_report:

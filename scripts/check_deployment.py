@@ -79,7 +79,8 @@ def drill(directory):
         return result.stdout.strip() if capture else result.returncode
 
     def compose(project, *args, **kwargs):
-        return docker("compose", "-p", project, "-f", "compose.yaml", "-f", "compose.production.yaml",
+        return docker("compose", "-p", project, "--env-file", "scripts/fixtures/isolated-env.txt",
+                      "-f", "compose.yaml", "-f", "compose.production.yaml",
                       "-f", "scripts/fixtures/deployment-compose.yaml", *args, **kwargs)
 
     def sql(project, statement):
