@@ -44,6 +44,38 @@ def tool_hosts() -> frozenset[str]:
     return frozenset(filter(None, (part.strip() for part in ToolSettings().tool_hosts.split(","))))
 
 
+def host_list(value: str) -> frozenset[str]:
+    return frozenset(filter(None, (part.strip() for part in value.split(","))))
+
+
+class WebhookSettings(BaseSettings):
+    """Where workers may deliver webhooks. Both lists hold exact DNS names, like AGENTOS_TOOL_HOSTS."""
+    model_config = SettingsConfigDict(env_prefix="AGENTOS_", hide_input_in_errors=True)
+
+    # Public receivers: HTTPS on port 443, and every address the name resolves to must be public.
+    webhook_hosts: str = ""
+    # Receivers on the operator's own network: HTTP or HTTPS on any port, and private addresses
+    # are allowed. Loopback, link-local and other special addresses are refused even here.
+    webhook_local_hosts: str = ""
+
+    @field_validator("webhook_hosts", "webhook_local_hosts")
+    @classmethod
+    def hostnames(cls, value: str) -> str:
+        for host in host_list(value):
+            if not dns_name(host):
+                raise ValueError("Webhook hosts must be lowercase DNS names with a dot, such as "
+                                 "hooks.example.com, not IP addresses")
+        return value
+
+
+@cache
+def webhook_hosts() -> tuple[frozenset[str], frozenset[str]]:
+    """The public and local webhook hosts. A name on both lists is treated as local. Read once per process."""
+    settings = WebhookSettings()
+    local = host_list(settings.webhook_local_hosts)
+    return host_list(settings.webhook_hosts) - local, local
+
+
 class DatabaseSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="AGENTOS_", hide_input_in_errors=True)
 
