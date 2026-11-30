@@ -1,0 +1,271 @@
+"""Set up a ready-to-explore AgentOS workspace on the running local Compose stack.
+
+    python scripts/demo.py           Tenant, admin token, tools, sample agents and runs
+    python scripts/demo.py token     A fresh 30-minute token for the same tenant
+    python scripts/demo.py --copy    Also copy the token to the clipboard
+
+Run it from any directory after `docker compose up -d --build --wait`. It is safe to
+repeat: the tenant, membership, tools and agents are reused, and each run adds new runs.
+Requires Python 3.12+ and Docker Compose. Uses only the standard library.
+"""
+import argparse
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+from time import monotonic, sleep
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED"}
+LIMITS = {"max_steps": 6, "max_tokens": 20000, "timeout_seconds": 600}
+
+AGENTS = [
+    {
+        "name": "Demo tool runner",
+        "description": "Mock model that calls the tool named in its input. Free and deterministic.",
+        "version": {"instructions": "Call the requested tool, then report its result.",
+                    "provider": "mock", "model": "deterministic",
+                    "tools": ["text_length", "calculator", "inventory_lookup"]},
+        "runs": [
+            {"count_text": "strawberry"},
+            {"tool_call": {"name": "calculator", "arguments": {"expression": "17 * (3 + 4)"}}},
+            {"tool_call": {"name": "inventory_lookup", "arguments": {"category": "hardware", "limit": 3}}},
+        ],
+    },
+    {
+        "name": "Demo report with approval",
+        "description": "Saves a report only after a reviewer approves the exact document.",
+        "version": {"instructions": "Create the requested report.", "provider": "mock", "model": "deterministic",
+                    "tools": ["save_report"]},
+        "runs": [{"tool_call": {"name": "save_report", "arguments": {
+            "title": "Weekly update", "sections": ["All scheduled jobs completed.", "No incidents were opened."]}}}],
+    },
+    {
+        "name": "Demo receipt",
+        "description": "No model. Returns a SHA-256 receipt of the input to exercise queues and workers.",
+        "version": {"instructions": "Return a receipt for the submitted input.", "provider": "builtin",
+                    "model": "receipt", "tools": []},
+        "runs": [{"order": 1042, "items": ["keyboard", "monitor"]}],
+    },
+]
+
+
+def real_model_agent(model: str) -> dict:
+    return {
+        "name": f"Demo assistant ({model})"[:128],
+        "description": "A real model that decides which granted tool each step needs.",
+        "version": {"instructions": ("You are a helpful assistant. Use the granted tools when they help. "
+                                     "After a tool responds, answer with the result in one short sentence."),
+                    "provider": "openai-compatible", "model": model, "tools": ["calculator", "text_length"]},
+        "runs": [{"request": "Use the calculator tool to compute 17 * 23."},
+                 {"request": "Use the text_length tool to count the characters in strawberry."}],
+    }
+
+
+def plan(models: list[dict]) -> list[dict]:
+    """The fixed agents, plus one for each remote model a healthy worker serves."""
+    remote = [m["model"] for m in models if m["provider"] == "openai-compatible" and m["workers"] > 0]
+    return AGENTS + [real_model_agent(model) for model in remote]
+
+
+def token_expiry(token: str) -> datetime | None:
+    try:
+        part = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return datetime.fromtimestamp(claims["exp"]).astimezone()
+    except (IndexError, KeyError, ValueError, TypeError):
+        return None
+
+
+class Compose:
+    def __init__(self, project: str | None, files: list[str]):
+        self.prefix = ["docker", "compose"] + (["-p", project] if project else [])
+        # Any -f replaces Compose's default file, so keep the base file first.
+        for name in ["compose.yaml", *files] if files else []:
+            self.prefix += ["-f", name]
+
+    def operator(self, *args: str) -> str:
+        result = subprocess.run([*self.prefix, "run", "--rm", "--no-deps", "-T", "operator", *args],
+                                cwd=ROOT, capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit(f"operator {args[0]} failed:\n{result.stderr.strip()[-2000:]}")
+        return result.stdout.strip().splitlines()[-1].strip()
+
+    def build_operator(self) -> None:
+        result = subprocess.run([*self.prefix, "build", "operator"], cwd=ROOT, capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit("Could not build the operator image:\n" + result.stderr.strip()[-2000:])
+
+
+class Api:
+    def __init__(self, base: str, tenant: str = "", token: str = ""):
+        self.base, self.tenant, self.token = base.rstrip("/"), tenant, token
+
+    def call(self, method: str, path: str, body=None, key: str | None = None, scoped: bool = True):
+        url = self.base + (f"/v1/tenants/{self.tenant}" if scoped else "") + path
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        if key:
+            headers["Idempotency-Key"] = key
+        request = Request(url, data=json.dumps(body).encode() if body is not None else None,
+                          headers=headers, method=method)
+        try:
+            response = urlopen(request, timeout=20)
+        except HTTPError as error:
+            response = error
+        with response:
+            raw = response.read()
+            return response.status, json.loads(raw) if raw else None
+
+    def ok(self, method: str, path: str, body=None, key: str | None = None):
+        status, data = self.call(method, path, body, key)
+        if status >= 300:
+            message = (data or {}).get("error", {}).get("message", "")
+            raise SystemExit(f"{method} {path} returned HTTP {status}. {message}")
+        return data
+
+    def pages(self, path: str):
+        cursor = None
+        while True:
+            page = self.ok("GET", path + "?limit=100" + (f"&cursor={cursor}" if cursor else ""))
+            yield from page["items"]
+            cursor = page["next_cursor"]
+            if not cursor:
+                return
+
+
+def wait_until_ready(api: Api, seconds: float = 90) -> None:
+    deadline = monotonic() + seconds
+    while True:
+        try:
+            if api.call("GET", "/health/ready", scoped=False)[0] == 200:
+                return
+        except (URLError, ConnectionError, TimeoutError):
+            pass
+        if monotonic() > deadline:
+            raise SystemExit(f"AgentOS is not ready at {api.base}. Start it with: docker compose up -d --build --wait")
+        sleep(2)
+
+
+def install_tools(api: Api) -> dict[str, str]:
+    installed = {}
+    for tool in api.ok("GET", "/tools/catalog"):
+        row = api.ok("POST", "/tools", {"name": tool["name"]})
+        if not row["enabled"]:
+            row = api.ok("PATCH", f"/tools/{row['id']}", {"enabled": True})
+        installed[tool["name"]] = row["id"]
+    return installed
+
+
+def ensure_agent(api: Api, spec: dict, tools: dict[str, str], agents: dict[str, dict]) -> tuple[str, str]:
+    """Reuse the named agent and a matching published version, or create them."""
+    agent = agents.get(spec["name"]) or api.ok("POST", "/agents", {"name": spec["name"],
+                                                                   "description": spec["description"]})
+    wanted = spec["version"]
+    grants = sorted(tools[name] for name in wanted["tools"])
+    versions = f"/agents/{agent['id']}/versions"
+    for version in api.pages(versions):
+        if (version["state"] == "PUBLISHED" and version["provider"] == wanted["provider"]
+                and version["model"] == wanted["model"] and sorted(version["tool_version_ids"]) == grants):
+            return agent["id"], version["id"]
+    version = api.ok("POST", versions, {"instructions": wanted["instructions"], "provider": wanted["provider"],
+                                        "model": wanted["model"], "limits": LIMITS, "tool_version_ids": grants})
+    api.ok("POST", f"{versions}/{version['id']}/publish")
+    return agent["id"], version["id"]
+
+
+def settle(api: Api, runs: list[dict], seconds: float) -> None:
+    deadline = monotonic() + seconds
+    while monotonic() < deadline and any(r["status"] not in TERMINAL | {"WAITING_FOR_APPROVAL"} for r in runs):
+        sleep(1.5)
+        for run in runs:
+            if run["status"] not in TERMINAL:
+                run["status"] = api.ok("GET", f"/runs/{run['id']}")["status"]
+
+
+def copy_to_clipboard(text: str) -> bool:
+    for command in (["clip"], ["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"]):
+        if shutil.which(command[0]):
+            subprocess.run(command, input=text, text=True, check=False)
+            return True
+    return False
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", nargs="?", choices=["setup", "token"], default="setup")
+    parser.add_argument("--url", default=f"http://127.0.0.1:{os.environ.get('AGENTOS_PORT', '8080')}",
+                        help="dashboard gateway URL (default %(default)s)")
+    parser.add_argument("--tenant", default="demo", help="tenant slug (default %(default)s)")
+    parser.add_argument("--subject", default="demo-admin", help="local identity subject (default %(default)s)")
+    parser.add_argument("--project", help="Compose project name, if not the default")
+    parser.add_argument("-f", "--file", action="append", default=[], help="extra Compose file, repeatable")
+    parser.add_argument("--no-runs", action="store_true", help="create agents without submitting runs")
+    parser.add_argument("--copy", action="store_true", help="copy the token to the clipboard")
+    args = parser.parse_args()
+
+    compose = Compose(args.project, args.file)
+    api = Api(args.url)
+    wait_until_ready(api)
+    compose.build_operator()
+    api.tenant = compose.operator("grant", "--tenant", args.tenant, "--subject", args.subject, "--role", "admin")
+    api.token = compose.operator("token", "--subject", args.subject)
+
+    runs = []
+    agents_made = []
+    real_model = False
+    if args.command == "setup":
+        tools = install_tools(api)
+        models = api.ok("GET", "/models")["items"]
+        real_model = any(s["version"]["provider"] == "openai-compatible" for s in plan(models))
+        existing = {a["name"]: a for a in api.pages("/agents")}
+        for spec in plan(models):
+            agent_id, version_id = ensure_agent(api, spec, tools, existing)
+            agents_made.append(spec["name"])
+            for body in [] if args.no_runs else spec["runs"]:
+                run = api.ok("POST", "/runs", {"agent_version_id": version_id, "input": body}, key=str(uuid4()))
+                runs.append({"agent": spec["name"], "id": run["id"], "status": run["status"]})
+        settle(api, runs, 25)
+
+    expiry = token_expiry(api.token)
+    copied = args.copy and copy_to_clipboard(api.token)
+    print()
+    print("AgentOS demo workspace is ready." if args.command == "setup" else "New access token issued.")
+    print()
+    print(f"  Dashboard  {args.url}")
+    print(f"  Tenant ID  {api.tenant}")
+    print(f"  Token      {api.token}")
+    if expiry:
+        print(f"             valid until {expiry:%H:%M} (30 minutes){', copied to the clipboard' if copied else ''}")
+    if agents_made:
+        print()
+        print("  Agents     " + "\n             ".join(agents_made))
+    if runs:
+        print()
+        width = max(len(r["agent"]) for r in runs)
+        for run in runs:
+            note = "  <- approve it in the Approvals inbox" if run["status"] == "WAITING_FOR_APPROVAL" else ""
+            print(f"  {run['agent']:<{width}}  {run['status'].lower():<21} {args.url}/runs/{run['id']}{note}")
+    if args.command == "setup" and not real_model:
+        print()
+        print("  No worker serves a real model, so the demo skipped the LLM agent.")
+        print("  See docs/operations/model-runtime.md to connect Ollama or another server.")
+    print()
+    print("  Paste the tenant ID and token into the dashboard. For a new token later:")
+    print("    python scripts/demo.py token")
+    print()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
