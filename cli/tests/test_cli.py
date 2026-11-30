@@ -76,6 +76,9 @@ def api(tmp_path, monkeypatch):
         def do_DELETE(self):
             self.handle_one("DELETE")
 
+        def do_PUT(self):
+            self.handle_one("PUT")
+
         def log_message(self, *args):
             pass
 
@@ -229,3 +232,61 @@ def test_runs_lists_a_table(api, capsys):
     assert "44444444" in out[1] and "tool_timeout" in out[2]
     query = [s[2] for s in api.seen if s[1].endswith("/runs")][-1]
     assert query["status"] == ["FAILED"] and query["limit"] == ["20"]
+
+
+def budget_status(budget=None, spent="12.5", alerts=()):
+    return {"budget": budget, "period_start": "2026-12-01T00:00:00Z", "period_end": "2027-01-01T00:00:00Z",
+            "spent_usd": spent, "unconfirmed_usd": "0", "in_flight_usd": "0", "unpriced_calls": 0,
+            "remaining_usd": None if budget is None else "37.5", "exhausted": False, "blocking": False,
+            "days": [], "alerts": list(alerts)}
+
+
+def test_budget_shows_spending_against_the_limit(api, capsys):
+    api.route("GET", "/budget", budget_status())
+    assert main(["budget"]) == 0
+    out = capsys.readouterr().out
+    assert "December 2026 (UTC), resets Jan 01" in out and "$12.50" in out and "agentos budget set" in out
+    settings = {"monthly_limit_usd": "50", "alert_thresholds": [50, 80], "enforcement": "block",
+                "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z", "updated_by": TENANT}
+    alert = {"id": "a", "threshold_percent": 50, "limit_usd": "50", "spent_usd": "0.00002",
+             "enforcement": "block", "created_at": "2026-12-02T09:00:00Z"}
+    api.route("GET", "/budget", budget_status(settings, alerts=[alert]))
+    assert main(["budget", "show"]) == 0
+    out = capsys.readouterr().out
+    assert "$12.50 of $50.00 (25%)  [######------------------]" in out
+    assert "50%, 80%, the limit" in out and "stop real-model spending" in out
+    assert "50% reached: $0.00002 of $50.00" in out
+    assert main(["budget", "--json"]) == 0 and json.loads(capsys.readouterr().out)["budget"] == settings
+
+
+def test_budget_set_keeps_what_is_not_given(api, capsys):
+    current = {"monthly_limit_usd": "50", "alert_thresholds": [75], "enforcement": "block",
+               "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z", "updated_by": TENANT}
+    api.route("GET", "/budget", budget_status(current))
+    sent = []
+
+    def saved(body):
+        sent.append(body)
+        return 200, budget_status({**current, **body})
+    api.route("PUT", "/budget", saved)
+    assert main(["budget", "set", "80.5"]) == 0
+    assert main(["budget", "set", "0.0001", "--alert", "50", "--alert", "90", "--notify"]) == 0
+    assert main(["budget", "set", "10", "--no-alerts", "--stop"]) == 0
+    assert sent == [{"monthly_limit_usd": "80.5", "alert_thresholds": [75], "enforcement": "block"},
+                    {"monthly_limit_usd": "0.0001", "alert_thresholds": [50, 90], "enforcement": "notify"},
+                    {"monthly_limit_usd": "10", "alert_thresholds": [], "enforcement": "block"}]
+    capsys.readouterr()
+    assert main(["budget", "set", "fifty"]) == 2
+    assert "not an amount in dollars" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as stopped:
+        main(["budget", "set", "5", "--stop", "--notify"])
+    assert stopped.value.code == 2
+
+
+def test_budget_remove_is_calm_when_none_is_set(api, capsys):
+    api.route("DELETE", "/budget", None, 204)
+    assert main(["budget", "remove"]) == 0
+    assert "Removed the budget" in capsys.readouterr().err
+    api.route("DELETE", "/budget", {"error": {"code": "not_found", "message": "Resource not found."}}, 404)
+    assert main(["budget", "remove"]) == 0
+    assert "No budget is set" in capsys.readouterr().err

@@ -118,6 +118,18 @@ def check_cli(base, run_path, developer, compose, sql):
     cli("webhooks", "remove", hook["id"][:8], token=admin)
     call("/webhooks/" + hook["id"], token=admin, expected=404)
     cli("webhooks", "list", token=developer, expect=3)
+
+    # The budget: every member reads it, administrators set and remove it.
+    out, _ = cli("budget")
+    assert "Budget      none" in out, out
+    cli("budget", "set", "250", token=developer, expect=3)
+    out, _ = cli("budget", "set", "250", "--alert", "50", "--alert", "90", token=admin)
+    assert "of $250.00" in out and "50%, 90%, the limit" in out and "alert only" in out, out
+    status = json.loads(cli("budget", "set", "300", "--stop", "--json", token=admin)[0])
+    assert (status["budget"]["alert_thresholds"], status["budget"]["enforcement"]) == ([50, 90], "block"), status
+    assert json.loads(cli("budget", "--json")[0])["budget"]["monthly_limit_usd"] == "300"
+    _, said = cli("budget", "remove", token=admin)
+    assert "Removed the budget" in said and call("/budget")["budget"] is None
     compose("stop", "worker", "publisher")
     print("CLI checks passed: login and saved credentials, agents, waiting runs with answers and exit codes, "
-          "approvals, watch, show, cancel and webhook management.", flush=True)
+          "approvals, watch, show, cancel, webhook management and the budget.", flush=True)

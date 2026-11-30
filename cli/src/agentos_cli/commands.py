@@ -1,4 +1,4 @@
-"""The agentos command: run agents, follow runs, review approvals and manage webhooks from a terminal.
+"""The agentos command: run agents, follow runs, review approvals, and manage webhooks and the budget.
 
 Results go to standard output and progress to standard error, so `agentos run ... > answer.txt` keeps
 only the answer. Exit codes: 0 the run succeeded or the command worked, 1 the run failed, timed out or
@@ -14,6 +14,7 @@ import signal
 import socket
 import sys
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from time import monotonic, sleep
 
 from . import __version__, config
@@ -22,7 +23,8 @@ from .listen import Receiver, printer
 
 OK, RUN_FAILED, USAGE, API, STILL_RUNNING = 0, 1, 2, 3, 4
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
-EVENTS = ("run.succeeded", "run.failed", "run.cancelled", "run.timed_out", "run.waiting_for_approval")
+EVENTS = ("run.succeeded", "run.failed", "run.cancelled", "run.timed_out", "run.waiting_for_approval",
+          "budget.threshold_reached", "budget.limit_reached")
 
 
 class UsageError(Exception):
@@ -428,6 +430,82 @@ def webhooks(args) -> int:
     return OK
 
 
+# Budget --------------------------------------------------------------------------------------------
+
+
+def usd(value) -> str:
+    """A dollar amount: cents from a dollar up, every significant digit below a dollar, never an exponent."""
+    amount = Decimal(str(value))
+    if amount >= 1 or amount == 0:
+        return f"${amount:,.2f}"
+    return "$" + format(amount.normalize(), "f")
+
+
+def meter(spent: Decimal, limit: Decimal, width: int = 24) -> str:
+    filled = min(width, int(width * spent / limit)) if limit else 0
+    return "[" + "#" * filled + "-" * (width - filled) + "]"
+
+
+def show_budget(status: dict) -> None:
+    budget = status["budget"]
+    month = datetime.fromisoformat(status["period_start"].replace("Z", "+00:00")).strftime("%B %Y")
+    resets = datetime.fromisoformat(status["period_end"].replace("Z", "+00:00")).strftime("%b %d")
+    spent = Decimal(status["spent_usd"])
+    print(f"Month       {month} (UTC), resets {resets} 00:00 UTC")
+    if not budget:
+        print(f"Spent       {usd(spent)}")
+        print("Budget      none. Set one with: agentos budget set LIMIT")
+        return
+    limit = Decimal(budget["monthly_limit_usd"])
+    share = int(100 * spent / limit)
+    print(f"Spent       {usd(spent)} of {usd(limit)} ({share}%)  {meter(spent, limit)}")
+    print(f"Remaining   {usd(status['remaining_usd'])}")
+    print(f"Alerts at   {', '.join([f'{p}%' for p in budget['alert_thresholds']] + ['the limit'])}")
+    stop = budget["enforcement"] == "block"
+    print(f"At limit    {'alert and stop real-model spending' if stop else 'alert only'}")
+    if Decimal(status["unconfirmed_usd"]):
+        print(f"Unconfirmed {usd(status['unconfirmed_usd'])} from calls whose outcome is unknown")
+    if status["unpriced_calls"]:
+        print(f"Unpriced    {status['unpriced_calls']} calls to a model without prices")
+    for alert in status["alerts"]:
+        what = "limit reached" if alert["threshold_percent"] == 100 else f"{alert['threshold_percent']}% reached"
+        print(f"  {when(alert['created_at'])}  {what}: {usd(alert['spent_usd'])} of {usd(alert['limit_usd'])}")
+    if status["blocking"]:
+        err("The limit is reached: runs of real models are refused until the budget resets or the limit is raised.")
+
+
+def budget(args) -> int:
+    api = client(args)
+    action = args.budget_command or "show"
+    if action == "remove":
+        try:
+            api.call("DELETE", "/budget")
+        except ApiError as error:
+            if error.status != 404:
+                raise
+            err("No budget is set.")
+            return OK
+        err("Removed the budget. Nothing is refused and no alerts are sent.")
+        return OK
+    if action == "set":
+        try:
+            limit = Decimal(args.limit)
+        except InvalidOperation:
+            raise UsageError(f"{args.limit!r} is not an amount in dollars, such as 50 or 12.50.") from None
+        current = api.get("/budget")["budget"] or {}
+        thresholds = [] if args.no_alerts else args.alert or current.get("alert_thresholds", [80])
+        enforcement = args.enforcement or current.get("enforcement", "notify")
+        status = api.call("PUT", "/budget", {"monthly_limit_usd": format(limit, "f"),
+                                             "alert_thresholds": thresholds, "enforcement": enforcement})
+    else:
+        status = api.get("/budget")
+    if args.json:
+        emit(status)
+    else:
+        show_budget(status)
+    return OK
+
+
 def listen(args) -> int:
     """Receive webhooks here through a temporary webhook that is removed on exit."""
     api = client(args)
@@ -560,6 +638,23 @@ def parser() -> argparse.ArgumentParser:
             action.add_argument("--limit", type=int, default=20)
         if name == "rotate":
             action.add_argument("--now", action="store_true", help="stop signing with the previous secret at once")
+
+    sub = command("budget", budget, "Show this month's spending and the workspace budget, or set it (administrators).")
+    actions = sub.add_subparsers(dest="budget_command", metavar="ACTION")
+    actions.add_parser("show", help="this month's spending, the budget and its alerts (the default)", parents=[listing])
+    setter = actions.add_parser("set", help="set the monthly limit in USD, its alerts and what happens at the limit",
+                                parents=[listing])
+    setter.add_argument("limit", metavar="USD", help="the monthly limit, such as 50 or 12.50")
+    alerts = setter.add_mutually_exclusive_group()
+    alerts.add_argument("--alert", type=int, action="append", metavar="PERCENT",
+                        help="alert at this share of the limit; repeat for each, up to four (default: keep, or 80)")
+    alerts.add_argument("--no-alerts", action="store_true", help="alert only when the limit is reached")
+    reached = setter.add_mutually_exclusive_group()
+    reached.add_argument("--stop", dest="enforcement", action="store_const", const="block",
+                         help="at the limit, refuse real-model runs and stop model calls")
+    reached.add_argument("--notify", dest="enforcement", action="store_const", const="notify",
+                         help="at the limit, only alert (the default for a new budget)")
+    actions.add_parser("remove", help="remove the budget", parents=[common])
 
     sub = command("listen", listen, "Receive webhooks on this machine and verify each delivery's signature.")
     sub.add_argument("--port", type=int, default=8787)
