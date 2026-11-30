@@ -1473,3 +1473,49 @@ td summary {
   overflow-wrap: anywhere;
   color: var(--muted);
 }
+
+/* Workspace secrets -------------------------------------------------------- */
+.secret-form {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.secret-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.secret-name,
+.secret-actions .refresh {
+  white-space: nowrap;
+}
+.confirm-delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--warn);
+  border-radius: 9px;
+  background: var(--warning);
+  color: var(--ink);
+}
+.confirm-delete p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+/* An icon followed by a long sentence keeps the icon on the first line. */
+.hint.with-icon {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.hint.with-icon svg {
+  flex: none;
+  margin-top: 2px;
+}
+.refresh.danger {
+  border-color: var(--warn);
+  color: var(--warn);
+}

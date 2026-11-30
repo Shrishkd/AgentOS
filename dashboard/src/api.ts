@@ -79,6 +79,12 @@ export interface HttpParameter {
   minimum?: number | null;
   maximum?: number | null;
 }
+/** How an HTTP tool sends a workspace secret. Only the secret's name is part of the definition. */
+export interface HttpAuth {
+  type: "bearer" | "header" | "query";
+  secret: string;
+  name?: string | null;
+}
 export interface ToolDefinition {
   description: string;
   risk: "low" | "high";
@@ -87,7 +93,18 @@ export interface ToolDefinition {
   implementation?: string;
   idempotency?: string;
   input_schema: { properties?: Record<string, SchemaProperty>; required?: string[] };
-  http?: { method: "GET" | "POST"; url: string; parameters: HttpParameter[] };
+  http?: { method: "GET" | "POST"; url: string; parameters: HttpParameter[]; auth?: HttpAuth };
+}
+/** A workspace secret's metadata. The API never returns a value. */
+export interface Secret {
+  id: string;
+  name: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  /** False when the secret was saved with an earlier key pair and must be set again. */
+  current: boolean;
+  used_by: string[];
 }
 export interface Tool {
   id: string;
@@ -161,7 +178,8 @@ export async function request<T>(
     const data = await response.json().catch(() => null);
     throw new Error(data?.error?.message ?? `Request failed (HTTP ${response.status}).`);
   }
-  return response.json();
+  // 204 No Content, as from a DELETE, has no body to parse.
+  return response.status === 204 ? (undefined as T) : response.json();
 }
 
 export function useResource<T>(s: Session, path: string, interval: number | false = 10000) {
