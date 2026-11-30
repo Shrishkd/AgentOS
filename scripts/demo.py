@@ -100,10 +100,32 @@ def real_model_agent(model: str, weather: bool = False) -> dict:
     }
 
 
-def plan(models: list[dict], weather: bool = False) -> list[dict]:
-    """The fixed agents, the HTTP tool agent when weather_now exists, and one per served remote model."""
+# A public MCP server that answers questions about GitHub repositories. It needs no key.
+DEEPWIKI = {"name": "deepwiki", "url": "https://mcp.deepwiki.com/mcp"}
+DEEPWIKI_HOST = "mcp.deepwiki.com"
+DEEPWIKI_TOOLS = ("read_wiki_structure", "ask_wiki_question")
+
+
+def repository_agent(model: str, wiki: list[str]) -> dict:
+    return {
+        "name": f"Demo repository guide ({model})"[:128],
+        "description": "A real model that answers questions about GitHub repositories with DeepWiki's MCP tools.",
+        "version": {"instructions": ("Answer questions about public GitHub repositories. Use the DeepWiki tools to "
+                                     "look things up, then answer in at most three sentences."),
+                    "provider": "openai-compatible", "model": model, "tools": wiki, "per_turn": 2},
+        "runs": [{"request": "What is the fastapi/fastapi repository, and what are its main parts?"}],
+    }
+
+
+def plan(models: list[dict], weather: bool = False, wiki: list[str] | tuple = ()) -> list[dict]:
+    """The fixed agents, the HTTP tool agent, and agents per served remote model, including one for DeepWiki.
+
+    MCP tools get no mock agent: the mock answers with the whole tool result, and a wiki page is longer
+    than a typical output cap.
+    """
     remote = [m["model"] for m in models if m["provider"] == "openai-compatible" and m["workers"] > 0]
-    return AGENTS + ([WEATHER_AGENT] if weather else []) + [real_model_agent(model, weather) for model in remote]
+    agents = AGENTS + ([WEATHER_AGENT] if weather else []) + [real_model_agent(model, weather) for model in remote]
+    return agents + ([repository_agent(model, sorted(wiki)) for model in remote] if wiki else [])
 
 
 def token_expiry(token: str) -> datetime | None:
@@ -206,6 +228,32 @@ def define_http_tools(api: Api) -> dict[str, str]:
     return {WEATHER["name"]: row["id"]}
 
 
+def connect_deepwiki(api: Api, seconds: float = 45) -> dict[str, str]:
+    """Connect DeepWiki when its host is allowed, wait for a worker to discover it, and add two read-only tools."""
+    if DEEPWIKI_HOST not in api.ok("GET", "/tools/http-hosts")["hosts"]:
+        return {}
+    server = next((s for s in api.pages("/mcp-servers") if s["name"] == DEEPWIKI["name"]), None)
+    if server is None:
+        server = api.ok("POST", "/mcp-servers", DEEPWIKI)
+    elif server["status"] == "failed":
+        server = api.ok("POST", f"/mcp-servers/{server['id']}/discover")
+    deadline = monotonic() + seconds
+    while server["status"] in ("requested", "syncing") and monotonic() < deadline:
+        sleep(1.5)
+        server = api.ok("GET", f"/mcp-servers/{server['id']}")
+    listed = {t["name"] for t in server["tools"] if not t.get("problem")}
+    wanted = [name for name in DEEPWIKI_TOOLS if name in listed]
+    if server["status"] != "ready" or not wanted:
+        return {}
+    # DeepWiki only reads public documentation, so its tools may run without approval.
+    rows = api.ok("POST", f"/mcp-servers/{server['id']}/tools",
+                  {"tools": [{"name": name, "read_only": True, "timeout_seconds": 60} for name in wanted]})["items"]
+    for row in rows:
+        if not row["enabled"]:
+            api.ok("PATCH", f"/tools/{row['id']}", {"enabled": True})
+    return {row["name"]: row["id"] for row in rows}
+
+
 def ensure_agent(api: Api, spec: dict, tools: dict[str, str], agents: dict[str, dict]) -> tuple[str, str]:
     """Reuse the named agent and a matching published version, or create them."""
     agent = agents.get(spec["name"]) or api.ok("POST", "/agents", {"name": spec["name"],
@@ -270,10 +318,12 @@ def main() -> None:
         tools = install_tools(api)
         tools.update(define_http_tools(api))
         weather = "weather_now" in tools
+        wiki = connect_deepwiki(api)
+        tools.update(wiki)
         models = api.ok("GET", "/models")["items"]
-        real_model = any(s["version"]["provider"] == "openai-compatible" for s in plan(models, weather))
+        real_model = any(s["version"]["provider"] == "openai-compatible" for s in plan(models, weather, list(wiki)))
         existing = {a["name"]: a for a in api.pages("/agents")}
-        for spec in plan(models, weather):
+        for spec in plan(models, weather, list(wiki)):
             agent_id, version_id = ensure_agent(api, spec, tools, existing)
             agents_made.append(spec["name"])
             for body in [] if args.no_runs else spec["runs"]:
@@ -300,6 +350,9 @@ def main() -> None:
         for run in runs:
             note = "  <- approve it in the Approvals inbox" if run["status"] == "WAITING_FOR_APPROVAL" else ""
             print(f"  {run['agent']:<{width}}  {run['status'].lower():<21} {args.url}/runs/{run['id']}{note}")
+    if args.command == "setup" and not any(name.startswith("deepwiki_") for name in tools):
+        print()
+        print(f"  The DeepWiki MCP server was not connected. Allow {DEEPWIKI_HOST} in AGENTOS_TOOL_HOSTS to add it.")
     if args.command == "setup" and "weather_now" not in tools:
         print()
         print(f"  {WEATHER_HOST} is not in AGENTOS_TOOL_HOSTS, so the demo skipped the HTTP tool agent.")

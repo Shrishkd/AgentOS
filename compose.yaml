@@ -136,7 +136,7 @@ services:
       AGENTOS_LOG_LEVEL: ${AGENTOS_LOG_LEVEL:-INFO}
       AGENTOS_HEALTH_TIMEOUT_SECONDS: ${AGENTOS_HEALTH_TIMEOUT_SECONDS:-2}
       # Hosts that workspace HTTP tools may call. Set it to an empty value to allow none.
-      AGENTOS_TOOL_HOSTS: ${AGENTOS_TOOL_HOSTS-api.open-meteo.com}
+      AGENTOS_TOOL_HOSTS: ${AGENTOS_TOOL_HOSTS-api.open-meteo.com,mcp.deepwiki.com}
     volumes:
       - api-secret:/secrets/api:ro
       - issuer-public:/keys/public:ro
@@ -183,7 +183,7 @@ services:
       AGENTOS_MODEL_TOKEN_PARAMETER: ${AGENTOS_MODEL_TOKEN_PARAMETER:-}
       AGENTOS_MODEL_INPUT_USD_PER_MILLION: ${AGENTOS_MODEL_INPUT_USD_PER_MILLION:-}
       AGENTOS_MODEL_OUTPUT_USD_PER_MILLION: ${AGENTOS_MODEL_OUTPUT_USD_PER_MILLION:-}
-      AGENTOS_TOOL_HOSTS: ${AGENTOS_TOOL_HOSTS-api.open-meteo.com}
+      AGENTOS_TOOL_HOSTS: ${AGENTOS_TOOL_HOSTS-api.open-meteo.com,mcp.deepwiki.com}
       # Set only when AGENTOS_MODEL_KEY_PATH names a key file, so keyless servers such as Ollama still work.
       AGENTOS_MODEL_API_KEY_FILE: ${AGENTOS_MODEL_KEY_PATH:+/run/secrets/model_api_key}
     secrets: [model_api_key]

@@ -18,12 +18,19 @@ def test_real_model_agent_only_for_models_a_healthy_worker_serves():
     assert plan(models[:1], weather=True) == AGENTS + [WEATHER_AGENT]
     assistant = plan(models, weather=True)[-1]
     assert "weather_now" in assistant["version"]["tools"] and len(assistant["runs"]) == 4
+    wiki = ["deepwiki_read_wiki_structure", "deepwiki_ask_wiki_question"]
+    names = [agent["name"] for agent in plan(models, wiki=wiki)]
+    assert names[-2:] == ["Demo assistant (llama3.2:3b)", "Demo repository guide (llama3.2:3b)"]
+    assert plan(models, wiki=wiki)[-1]["version"]["tools"] == sorted(wiki)
+    assert plan(models[:1], wiki=wiki) == AGENTS
 
 
 def test_demo_agents_only_use_deployed_tools_and_valid_limits():
     deployed = {"text_length", "calculator", "inventory_lookup", "web_search", "http_get", "save_report",
-                "current_time", "wikipedia_summary", WEATHER["name"]}
-    for agent in plan([{"provider": "openai-compatible", "model": "m", "workers": 1, "slots": 1}], weather=True):
+                "current_time", "wikipedia_summary", WEATHER["name"], "deepwiki_read_wiki_structure",
+                "deepwiki_ask_wiki_question"}
+    for agent in plan([{"provider": "openai-compatible", "model": "m", "workers": 1, "slots": 1}], weather=True,
+                      wiki=["deepwiki_read_wiki_structure", "deepwiki_ask_wiki_question"]):
         assert set(agent["version"]["tools"]) <= deployed
         assert agent["runs"] and len(agent["name"]) <= 128
         assert agent["version"]["provider"] != "builtin" or not agent["version"]["tools"]

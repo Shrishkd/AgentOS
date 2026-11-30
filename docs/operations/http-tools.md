@@ -1,5 +1,7 @@
 # Define an HTTP tool
 
+For a service that already speaks the Model Context Protocol, connect it as an MCP server instead. [Connect an MCP server](mcp-servers.md)
+
 A workspace HTTP tool lets an agent call a web service that AgentOS does not ship. A tenant administrator describes the service once, with a name, a description for the model, a URL and typed inputs. Agent versions then grant it like any built-in tool, and the model decides when to call it.
 
 ## Allow the host
