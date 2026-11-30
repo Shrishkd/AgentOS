@@ -10,7 +10,7 @@ from email.utils import parsedate_to_datetime
 from typing import Annotated, Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from .contracts import InputModel
 
@@ -40,7 +40,23 @@ class ToolCall(InputModel):
     arguments: dict
 
 
-ACTION = TypeAdapter(Annotated[Final | ToolCall, Field(discriminator="kind")])
+MAX_TOOL_CALLS = 8
+
+
+class ToolBatch(InputModel):
+    """Several tool calls proposed in one model turn. Each runs as its own tool step."""
+    kind: Literal["tools"] = "tools"
+    calls: list[ToolCall] = Field(min_length=2, max_length=MAX_TOOL_CALLS)
+
+    @model_validator(mode="after")
+    def unique_ids(self):
+        if len({call.call_id for call in self.calls}) != len(self.calls):
+            raise ValueError("Tool call IDs must be unique")
+        return self
+
+
+Action = Final | ToolCall | ToolBatch
+ACTION = TypeAdapter(Annotated[Action, Field(discriminator="kind")])
 
 
 class TextArgs(InputModel):
@@ -69,7 +85,8 @@ class Reply:
         except ValidationError:
             raise ModelFailure("provider_usage_missing") from None
 
-    def action(self) -> Final | ToolCall:
+    def action(self, max_calls: int = 1) -> Action:
+        """The model's final answer, one tool call, or up to max_calls calls in one turn."""
         try:
             choice, = self.envelope["choices"]
             msg = choice["message"]
@@ -80,13 +97,13 @@ class Reply:
             if choice["finish_reason"] == "stop" and not msg.get("tool_calls"):
                 return Final.model_validate({"answer": msg["content"]})
             if choice["finish_reason"] == "tool_calls":
-                call, = msg["tool_calls"]
-                if call["type"] == "function":
-                    fn = call["function"]
-                    arguments = json.loads(fn["arguments"], parse_constant=_invalid_number)
-                    compact(arguments)
-                    return ToolCall.model_validate({"call_id": call["id"], "name": fn["name"],
-                                                    "arguments": arguments})
+                calls = msg["tool_calls"]
+                if not isinstance(calls, list) or not calls:
+                    raise ValueError("No tool calls")
+                if len(calls) > max_calls:
+                    raise ModelFailure("too_many_tool_calls")
+                parsed = [_tool_call(call) for call in calls]
+                return parsed[0] if len(parsed) == 1 else ToolBatch(calls=parsed)
         except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
             pass
         raise ModelFailure("invalid_model_response")
@@ -96,15 +113,35 @@ def _invalid_number(value):
     raise ValueError("Non-finite JSON number")
 
 
+def _tool_call(call) -> ToolCall:
+    if call["type"] != "function":
+        raise ValueError("Unsupported tool call type")
+    fn = call["function"]
+    arguments = json.loads(fn["arguments"], parse_constant=_invalid_number)
+    compact(arguments)
+    return ToolCall.model_validate({"call_id": call["id"], "name": fn["name"], "arguments": arguments})
+
+
 class Adapter(Protocol):
-    async def complete(self, model: str, messages: list[dict], tools: list[dict], cap: int) -> Reply: ...
+    async def complete(self, model: str, messages: list[dict], tools: list[dict], cap: int,
+                       parallel: bool = False) -> Reply: ...
 
 
 class MockAdapter:
-    async def complete(self, model, messages, tools, cap):
+    async def complete(self, model, messages, tools, cap, parallel=False):
         last = messages[-1]
         data = json.loads(last["content"])
-        if last["role"] == "user" and isinstance(data.get("tool_call"), dict):
+        results = []
+        for message in reversed(messages):
+            if message["role"] != "tool":
+                break
+            results.insert(0, json.loads(message["content"]))
+        if last["role"] == "user" and isinstance(data.get("tool_calls"), list):
+            calls = [{"id": f"mock_{i}", "type": "function", "function": {"name": proposal.get("name"),
+                      "arguments": compact(proposal.get("arguments"))}}
+                     for i, proposal in enumerate(data["tool_calls"], 1) if isinstance(proposal, dict)]
+            message, reason = {"tool_calls": calls}, "tool_calls"
+        elif last["role"] == "user" and isinstance(data.get("tool_call"), dict):
             proposal = data["tool_call"]
             call = {"id": "mock_1", "type": "function", "function": {"name": proposal.get("name"),
                     "arguments": compact(proposal.get("arguments"))}}
@@ -113,6 +150,8 @@ class MockAdapter:
             call = {"id": "count_1", "type": "function", "function": {"name": "text_length",
                     "arguments": compact({"text": data["count_text"]})}}
             message, reason = {"tool_calls": [call]}, "tool_calls"
+        elif len(results) > 1:
+            message, reason = {"content": compact(results)}, "stop"
         else:
             answer = str(data["length"]) if last["role"] == "tool" and "length" in data else compact(data)
             message, reason = {"content": answer}, "stop"
@@ -147,11 +186,11 @@ class ChatAdapter:
         self.client, self.endpoint, self.timeout = client, endpoint, timeout
         self.token_parameter = token_parameter
 
-    async def complete(self, model, messages, tools, cap):
+    async def complete(self, model, messages, tools, cap, parallel=False):
         payload = {"model": model, "messages": messages, self.token_parameter: cap}
         if tools:
             payload["tools"] = tools
-            payload["parallel_tool_calls"] = False
+            payload["parallel_tool_calls"] = parallel
         try:
             async with asyncio.timeout(self.timeout):
                 async with self.client.stream("POST", self.endpoint, json=payload,
