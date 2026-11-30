@@ -65,6 +65,9 @@ class Tool:
         if self.http is not None:
             data["http"] = {"method": self.http.method, "url": self.http.url,
                             "parameters": [p.model_dump() for p in self.http.parameters]}
+            if self.http.auth is not None:
+                # Only the secret's name is stored. Definitions without a secret keep their earlier shape.
+                data["http"]["auth"] = self.http.auth.model_dump()
         return data
 
     def matches(self, definition):

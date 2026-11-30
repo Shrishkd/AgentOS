@@ -85,6 +85,9 @@ async def define(body: HttpToolInput, access: Access, response: Response):
     if body.host not in tool_hosts():
         raise DomainError(422, "tool_host_not_allowed", f"{body.host} is not an allowed tool host. "
                           "The operator lists allowed hosts in AGENTOS_TOOL_HOSTS.")
+    if body.auth is not None and not await access.db.scalar(text("""SELECT EXISTS(SELECT FROM workspace_secrets
+            WHERE tenant_id=:tenant AND name=:name)"""), {"tenant": access.tenant, "name": body.auth.secret}):
+        raise DomainError(422, "unknown_secret", f"No workspace secret is named {body.auth.secret}. Create it first.")
     definition = http_tool(body).metadata()
     # Versions of one name are numbered in order, even when two administrators save at once.
     await access.db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
