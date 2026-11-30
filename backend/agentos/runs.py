@@ -15,7 +15,7 @@ from sqlalchemy import text
 from .access import Access, Credentials, scoped_access
 from .contracts import Page, Run, RunInput
 from .domain import DomainError, State, TERMINAL, missing
-from .lifecycle import RUNS, transition
+from .lifecycle import AGENT, RUN_VIEW, transition
 from .queries import Cursor, Limit, one, page
 from .telemetry import execution_span, traceparent
 
@@ -57,7 +57,7 @@ async def submit(body: RunInput, request: Request, response: Response, access: A
         if admission["digest"] != digest:
             raise DomainError(409, "idempotency_conflict", "The key belongs to a different submission.")
         response.status_code = 200
-        row = await one(access, RUNS + " AND t.id=:id", id=admission["existing_id"])
+        row = await one(access, RUN_VIEW + " AND t.id=:id", id=admission["existing_id"])
     else:
         if admission["state"] is None:
             raise missing()
@@ -90,7 +90,8 @@ async def submit(body: RunInput, request: Request, response: Response, access: A
             ), wakeup AS (INSERT INTO outbox_events(tenant_id,run_id,kind)
                 SELECT tenant_id,id,'run.queued' FROM inserted WHERE status='QUEUED'
             ) SELECT id,agent_version_id,submitter_id,status,revision,priority,deadline_at,
-                enqueued_at,created_at,updated_at,input,output,failure_reason,retry_at FROM inserted"""),
+                enqueued_at,created_at,updated_at,input,output,failure_reason,retry_at,""" + AGENT.format(run="inserted")
+                + " FROM inserted"),
                 {"run": run_id, "tenant": access.tenant, "version": body.agent_version_id, "user": access.user,
                  "key": key, "digest": digest, "input": json.dumps(body.input), "priority": body.priority,
                  "deadline": deadline, "parent": traceparent()})).mappings().one()
@@ -102,7 +103,7 @@ async def submit(body: RunInput, request: Request, response: Response, access: A
 async def list_runs(access: Access, status: State | None = None, agent_id: UUID | None = None,
                     agent_version_id: UUID | None = None, limit: Limit = 50, cursor: Cursor = None,
                     search: Annotated[str, Query(min_length=1, max_length=128)] | None = None):
-    sql, params = RUNS, {}
+    sql, params = RUN_VIEW, {}
     if search:
         sql += """ AND (starts_with(t.id::text,lower(:search)) OR EXISTS (SELECT FROM agent_versions v
             JOIN agents a ON a.id=v.agent_id WHERE v.id=t.agent_version_id AND strpos(lower(a.name),lower(:search))>0))"""
@@ -121,13 +122,13 @@ async def list_runs(access: Access, status: State | None = None, agent_id: UUID 
 
 @router.get("/{run_id}", response_model=Run)
 async def get_run(run_id: UUID, access: Access):
-    return await one(access, RUNS + " AND t.id=:id", id=run_id)
+    return await one(access, RUN_VIEW + " AND t.id=:id", id=run_id)
 
 
 @router.post("/{run_id}/cancel", response_model=Run)
 async def cancel(run_id: UUID, access: Access, response: Response):
     access.require_developer()
-    row = await one(access, RUNS + " AND t.id=:id FOR UPDATE", id=run_id)
+    row = await one(access, RUN_VIEW + " AND t.id=:id FOR UPDATE", id=run_id)
     original = State(row["status"])
     if original == State.CANCELLED:
         return row
@@ -139,8 +140,8 @@ async def cancel(run_id: UUID, access: Access, response: Response):
         if original == State.RUNNING:
             response.status_code = 202
         else:
-            row = await transition(access, run_id, State.CANCEL_REQUESTED, State.CANCELLED, row["revision"])
-    return row
+            await transition(access, run_id, State.CANCEL_REQUESTED, State.CANCELLED, row["revision"])
+    return await one(access, RUN_VIEW + " AND t.id=:id", id=run_id)
 
 
 class Event(BaseModel):

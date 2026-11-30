@@ -106,6 +106,8 @@ class Run(BaseModel):
     output: JsonValue = None
     failure_reason: str | None
     retry_at: datetime | None
+    agent_id: UUID | None = None
+    agent_name: str | None = None
 
 
 T = TypeVar("T")

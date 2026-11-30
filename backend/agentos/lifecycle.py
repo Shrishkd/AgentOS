@@ -10,6 +10,13 @@ from .queries import one
 RUNS = """SELECT t.id,t.agent_version_id,t.submitter_id,t.status,t.revision,t.priority,t.deadline_at,
     t.enqueued_at,t.created_at,t.updated_at,t.input,t.output,t.failure_reason,
     CASE WHEN t.status='RETRY_WAIT' THEN t.retry_at END AS retry_at FROM runs t WHERE t.tenant_id=:tenant"""
+# API reads also name the agent. Workers share RUNS through transition() and may not read
+# agents, so only API read paths use this projection. Scalar subqueries keep a later
+# FOR UPDATE from locking the version and agent rows.
+AGENT = """(SELECT v.agent_id FROM agent_versions v WHERE v.id={run}.agent_version_id) AS agent_id,
+    (SELECT a.name FROM agent_versions v JOIN agents a ON a.id=v.agent_id
+     WHERE v.id={run}.agent_version_id) AS agent_name"""
+RUN_VIEW = RUNS.replace(" FROM runs t ", "," + AGENT.format(run="t") + " FROM runs t ", 1)
 
 
 async def record_event(access: RunContext, run_id: UUID, seq: int, state: State) -> None:
