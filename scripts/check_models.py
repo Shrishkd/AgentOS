@@ -56,6 +56,16 @@ def check_models(base, run_path, token, compose, sql):
     run(mock, {"count_text": "abc"}, "FAILED", "tool_not_permitted")
     sql(f"UPDATE tool_registry SET enabled=true WHERE id='{tool}'")
     run(publish("mock", max_steps=1), {"count_text": "abc"}, "FAILED", "step_limit_exceeded")
+    # Two calls in one turn run as consecutive tool steps, each with its own checkpoint.
+    batch = {"tool_calls": [{"name": "text_length", "arguments": {"text": "ab"}},
+                            {"name": "text_length", "arguments": {"text": "café"}}]}
+    final, steps, usage = run(publish("mock", max_tool_calls_per_turn=2), batch)
+    assert [s["kind"] for s in steps] == ["model", "tool", "tool", "model"] and len(usage) == 2
+    assert [s["result"] for s in steps[1:3]] == [{"length": 2}, {"length": 4}]
+    assert final["output"] == {"answer": '[{"length":2},{"length":4}]'}
+    saved = call("/runs/" + final["id"] + "/checkpoints")
+    assert [c["next_action"] for c in saved] == ["tool", "tool", "model", "finish"], saved
+    run(mock, batch, "FAILED", "too_many_tool_calls")
     _, _, denied = run(publish("mock", max_tokens=1), {}, "FAILED", "token_budget_exhausted")
     assert denied == []
 

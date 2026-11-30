@@ -115,5 +115,25 @@ def check_approvals(base, run_path, developer, compose, sql, browser):
             assert call(path+"/steps")[1]["dispatch_count"] == 0
         if case == "revoked":
             call("/tools/"+tools["save_report"], "PATCH", {"enabled": True}, admin)
+    # A protected call in the middle of a turn waits on its own after the call before it has run.
+    # Approval resumes from the mid-turn checkpoint and dispatches only the approved call.
+    batched = call(versions, "POST", {"instructions": "Use the requested tools.", "model": "deterministic",
+        "provider": "mock", "tool_version_ids": [tools["calculator"], tools["save_report"]],
+        "limits": {"max_steps": 4, "max_tokens": 20000, "timeout_seconds": 300, "max_tool_calls_per_turn": 2}},
+        expected=201)["id"]
+    call(versions + "/" + batched + "/publish", "POST")
+    turn = [{"name": "calculator", "arguments": {"expression": "2+2"}}, {"name": "save_report", "arguments": args}]
+    path = "/runs/" + call("/runs", "POST", {"agent_version_id": batched, "input": {"tool_calls": turn}},
+                           expected=201)["id"]
+    wait(path, "WAITING_FOR_APPROVAL")
+    assert [(s["kind"], s["status"], s["dispatch_count"]) for s in call(path + "/steps")] == [
+        ("model", "completed", 0), ("tool", "completed", 1), ("tool", "pending", 0)]
+    proposal, = [a for a in call("/approvals?status=pending")["items"] if a["run_id"] == path.rsplit("/", 1)[1]]
+    call("/approvals/" + proposal["id"] + "/decision", "POST",
+         {"decision": "approve", "action_digest": proposal["action_digest"]}, reviewer)
+    wait(path, "SUCCEEDED")
+    assert [c["next_action"] for c in call(path + "/checkpoints")] == [
+        "tool", "tool", "await_decision", "authorize_tool", "model", "finish"]
+    assert [s["dispatch_count"] for s in call(path + "/steps")] == [0, 1, 1, 0]
     compose("stop", "worker", "publisher")
-    print("Approval checks passed: role and tenant isolation, browser/API decision, replay, refusal, expiry, cancellation, changed arguments and revocation.", flush=True)
+    print("Approval checks passed: role and tenant isolation, browser/API decision, replay, refusal, expiry, cancellation, changed arguments, revocation and a protected call mid-turn.", flush=True)
