@@ -42,7 +42,7 @@ Set the base URL and exact model name in the root `.env`. Workers append `/chat/
 | AGENTOS_MODEL_TIMEOUT_SECONDS | Whole-request HTTP timeout, also bounded by the run deadline. Default 20 seconds. |
 | AGENTOS_MODEL_OUTPUT_CAP | Maximum completion tokens requested per invocation. Default 512. The remaining run budget can reduce it. |
 | AGENTOS_MODEL_TOKEN_PARAMETER | Request field that carries the output cap: `max_completion_tokens` (default, required by OpenAI reasoning models) or `max_tokens`. Ollama ignores `max_completion_tokens`, so set `max_tokens` for Ollama. An uncapped reply that exceeds its reservation fails the run with `provider_usage_overrun`. |
-| AGENTOS_MODEL_INPUT_USD_PER_MILLION / AGENTOS_MODEL_OUTPUT_USD_PER_MILLION | Operator-supplied input and output prices per million tokens. A remote run with a monetary limit requires both. Unpriced calls report unknown cost. Mock pricing is zero. |
+| AGENTOS_MODEL_INPUT_USD_PER_MILLION / AGENTOS_MODEL_OUTPUT_USD_PER_MILLION | Operator-supplied input and output prices per million tokens. A remote run with a monetary limit requires both, and so does every remote call while a workspace budget stops spending at its limit. Unpriced calls report unknown cost. Mock pricing is zero. [Set a monthly budget](budgets.md) |
 
 For a hosted endpoint that needs an API key, save the key in a file outside the repository and set `AGENTOS_MODEL_KEY_PATH` to that file in the root `.env`. Never put the key itself in `.env` or in the repository. Production deployments keep the key in their secret directory instead. [Production](production.md)
 
@@ -139,5 +139,7 @@ Prompt reservation uses serialized UTF-8 bytes plus 128 units for framing. This 
 | reported | Actual input and output counts replace the reservation, including when action validation fails. |
 | rejected | A definitive rejection or rate limit releases the reservation. |
 | unknown | A timeout, ambiguous failure or interrupted invocation retains its full reservation. Actual usage remains unknown. |
+
+A workspace budget counts the same way across every run in the month: reported calls at their estimated cost and unknown calls at their reservation. A budget that stops spending also counts reserved calls in flight, and caps each new call's output to the money left. [Set a monthly budget](budgets.md)
 
 Transient failures allow up to three invocations per logical step with exponential backoff, jitter and Retry-After handling. Every retry requires a fresh reservation. Inspect `failure_reason` on the run and `/usage` for normalized errors, request IDs and latency. During backoff the run exposes its database retry time and releases its worker slot. A replacement worker can restore the persisted prompt and reservation history. [Checkpoint recovery](worker-failure-runbook.md#verify-checkpoint-recovery)

@@ -6,7 +6,7 @@ from time import monotonic
 
 from sqlalchemy import text
 
-from . import checkpoints, tool_gateway
+from . import budgets, checkpoints, tool_gateway
 from .tool_catalog import Tool, granted
 from .telemetry import execution_span, failed
 from opentelemetry import trace
@@ -36,21 +36,28 @@ def calls_per_turn(limits: dict) -> int:
     return limits.get("max_tool_calls_per_turn", 1)
 
 
-def allocation(limits, prompt, used_tokens, spent, prices, cap):
+def allocation(limits, prompt, used_tokens, spent, prices, cap, allowance: Decimal | None = None):
+    """Output tokens one call may request. A run's cost limit and a blocking workspace budget each cap
+    the call's worst-case cost, so both need a price for the model."""
     remaining = limits["max_tokens"] - used_tokens - prompt
     output = min(cap, remaining)
     if output < 1:
         raise ModelFailure("token_budget_exhausted")
+    funds = []
     if limits.get("max_cost_usd") is not None:
+        funds.append((Decimal(str(limits["max_cost_usd"])) - spent, "cost_budget_exhausted"))
+    if allowance is not None:
+        funds.append((allowance, "workspace_budget_exhausted"))
+    for available, code in funds:
         if prices is None:
             raise ModelFailure("pricing_unavailable")
-        money = Decimal(str(limits["max_cost_usd"])) - spent - prices.cost(prompt, 0)
+        money = available - prices.cost(prompt, 0)
         if money < 0:
-            raise ModelFailure("cost_budget_exhausted")
+            raise ModelFailure(code)
         if prices.output:
             output = min(output, int(money * 1_000_000 / prices.output))
             if output < 1:
-                raise ModelFailure("cost_budget_exhausted")
+                raise ModelFailure(code)
     return output
 
 
@@ -166,7 +173,10 @@ class ModelEngine:
         number = prior["invocation"] + 1 if prior else 1
         if number > MAX_INVOCATIONS:
             raise ModelFailure(prior["error_code"] or "provider_retries_exhausted")
-        cap = allocation(claim.spec.limits, prompt, totals["tokens"], totals["cost"], prices, self.output_cap)
+        # A blocking workspace budget limits what this call may reserve, together with every call in flight.
+        allowance = None if claim.spec.provider in budgets.FREE_PROVIDERS else await budgets.allowance(db, claim.tenant)
+        cap = allocation(claim.spec.limits, prompt, totals["tokens"], totals["cost"], prices, self.output_cap,
+                         allowance)
         invocation = await db.scalar(text("""INSERT INTO usage_records(tenant_id,run_id,step_id,invocation,
             provider,model,reserved_input,reserved_output,input_rate,output_rate,reserved_cost)
             VALUES (:tenant,:run,:step,:number,:provider,:model,:prompt,:cap,:ir,:orate,:cost) RETURNING id"""),
@@ -226,6 +236,9 @@ class ModelEngine:
             delay = min(max(error.retry_after, backoff), max(0, deadline - monotonic()))
         async with self.scheduler.progress(claim, retry_delay=delay) as db:
             await self.settle(db, invocation, usage, prices, request_id, latency, error)
+            if spec.provider not in budgets.FREE_PROVIDERS:
+                # A budget alert commits with the usage that reached it.
+                await budgets.evaluate(db, claim.tenant)
             if delay is None:
                 await close_step(db, row["id"], action.model_dump() if action and not error else None,
                                  error.code if error else None)

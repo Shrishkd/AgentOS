@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from redis.exceptions import RedisError
 from sqlalchemy import text
 
+from . import budgets
 from .access import Access, Credentials, scoped_access
 from .contracts import Page, Run, RunInput
 from .domain import DomainError, State, TERMINAL, missing
@@ -71,6 +72,12 @@ async def submit(body: RunInput, request: Request, response: Response, access: A
             raise DomainError(422, "deadline_elapsed", "The requested deadline has elapsed.")
         if not admission["has_room"]:
             raise DomainError(429, "quota_exceeded", "Tenant pending run quota reached.", {"Retry-After": "1"})
+        resets = await budgets.blocked_until(db, access.tenant, body.agent_version_id)
+        if resets is not None:
+            raise DomainError(429, "budget_exhausted", "The workspace's monthly budget is used up, so runs of real "
+                              f"models are refused until it resets on {resets:%Y-%m-%d} (UTC). A tenant "
+                              "administrator can raise the limit.",
+                              {"Retry-After": str(max(1, int((resets - now).total_seconds())))})
         run_id = uuid4()
         await check_rate(request, access.tenant, admission["rate_limit"])
         with execution_span("run.submit", root=True, run_id=str(run_id), request_id=access.request_id):
