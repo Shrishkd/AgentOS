@@ -194,7 +194,15 @@ function Timeline({ s, path }: { s: Session; path: string }) {
             <li key={e.seq}>
               <span className="timeline-node" />
               <div>
-                <strong>{e.payload.status ? <Status value={e.payload.status} /> : e.kind}</strong>
+                <strong>
+                  {e.payload.status ? (
+                    <Status value={e.payload.status} />
+                  ) : e.kind === "run.checkpoint" ? (
+                    "Checkpoint saved" + (e.payload.next_action ? " · next: " + e.payload.next_action : "")
+                  ) : (
+                    e.kind
+                  )}
+                </strong>
                 <small>
                   {e.kind} · event {e.seq}
                 </small>
@@ -213,6 +221,21 @@ function Timeline({ s, path }: { s: Session; path: string }) {
       )}
     </Panel>
   );
+}
+
+const clip = (text: string, size = 90) => (text.length > size ? text.slice(0, size - 1) + "…" : text);
+
+/** One readable line per step: the tool a model proposed, its final answer, or a tool's output. */
+export function stepSummary(step: Pick<Step, "kind" | "result">): string {
+  const result = step.result as { kind?: string; name?: string; arguments?: Record<string, unknown>; answer?: string };
+  if (step.kind === "model" && result?.kind === "tool") {
+    const args = Object.entries(result.arguments ?? {})
+      .map(([k, v]) => k + ": " + JSON.stringify(v))
+      .join(", ");
+    return clip(`Calls ${result.name}(${args})`);
+  }
+  if (step.kind === "model" && result?.kind === "final") return clip("Answer: " + result.answer);
+  return clip(JSON.stringify(step.result));
 }
 
 function useBoundaries<T>(s: Session, path: string, after: string, seq: (r: T) => number) {
@@ -241,14 +264,14 @@ function Steps({ s, path }: { s: Session; path: string }) {
               key: r.id,
               cells: [
                 r.ordinal,
-                r.tool_name ? "Tool · " + r.tool_name : r.kind,
+                r.tool_name ? "Tool · " + r.tool_name : r.kind === "model" ? "Model" : r.kind,
                 <Status value={r.status} />,
                 r.dispatch_count,
                 r.error_code ??
                   r.last_dispatch_error ??
                   (r.result != null ? (
-                    <details>
-                      <summary>View result</summary>
+                    <details className="step-result">
+                      <summary>{stepSummary(r)}</summary>
                       <Json value={r.result} />
                     </details>
                   ) : (
@@ -406,6 +429,16 @@ export function RunDetail({ session: s, id }: { session: Session; id: string }) 
         <>
           <Panel title="Execution">
             <dl className="facts">
+              {r.agent_id && (
+                <>
+                  <dt>Agent</dt>
+                  <dd>
+                    <a className="text-link" href={"/agents/" + r.agent_id}>
+                      {r.agent_name}
+                    </a>
+                  </dd>
+                </>
+              )}
               <dt>Agent version</dt>
               <dd>{r.agent_version_id}</dd>
               <dt>Started</dt>
