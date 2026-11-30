@@ -1,7 +1,8 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Check, CircleAlert, Play, Plus, ShieldAlert, Wrench } from "lucide-react";
+import { Check, CircleAlert, Globe, Play, Plus, ShieldAlert, Wrench } from "lucide-react";
 import {
   canWrite,
+  latestTools,
   navigate,
   request,
   short,
@@ -13,6 +14,7 @@ import {
   type Run,
   type Session,
   type Tool,
+  type ToolDefinition,
   type Version,
 } from "./api";
 import { PROVIDERS, inputExamples, type Provider } from "./guides";
@@ -115,6 +117,11 @@ function ToolChoice({ tool }: { tool: Tool }) {
       <span>
         <strong>
           {tool.name} <small>v{tool.version}</small>
+          {d?.http && (
+            <em className="badge tool" title={d.http.url}>
+              <Globe size={12} /> {d.http.method}
+            </em>
+          )}
           {d?.risk === "high" && (
             <em className="badge warn" title="A reviewer must approve each call in the Approvals inbox">
               <ShieldAlert size={12} /> Needs approval
@@ -145,7 +152,8 @@ function VersionForm({
     [model, setModel] = useState(""),
     action = useAction();
   const chosen = model || (provider === "openai-compatible" ? (remote[0]?.model ?? "") : "");
-  const enabled = tools.data?.pages.flatMap((p) => p.items).filter((t) => t.enabled) ?? [];
+  // One version per name: a version may not grant two versions of one tool.
+  const enabled = latestTools(tools.data?.pages.flatMap((p) => p.items).filter((t) => t.enabled) ?? []);
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -304,8 +312,11 @@ function VersionCard({
     action = useAction(),
     submission = useRef({ body: "", key: "" });
   const granted = v.tool_version_ids.map((id) => tools.get(id)?.name ?? short(id));
+  const definitions: Record<string, ToolDefinition | undefined> = Object.fromEntries(
+    v.tool_version_ids.map((id) => [tools.get(id)?.name ?? id, tools.get(id)?.definition]),
+  );
   const perTurn = v.limits.max_tool_calls_per_turn ?? 1;
-  const examples = inputExamples(v.provider, granted, perTurn);
+  const examples = inputExamples(v.provider, granted, perTurn, definitions);
   const served = v.provider !== "openai-compatible" || models?.some((m) => m.model === v.model && m.workers > 0);
   function launch(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -371,7 +382,12 @@ function VersionCard({
           <dt>Tool grants</dt>
           <dd>
             {v.tool_version_ids.length
-              ? v.tool_version_ids.map((id) => (tools.get(id)?.name ?? "Unknown tool") + " (" + short(id) + ")").join(", ")
+              ? v.tool_version_ids
+                  .map((id) => {
+                    const t = tools.get(id);
+                    return t ? t.name + " v" + t.version + " (" + short(id) + ")" : "Unknown tool (" + short(id) + ")";
+                  })
+                  .join(", ")
               : "No grants"}
           </dd>
         </dl>

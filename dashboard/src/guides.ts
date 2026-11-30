@@ -1,4 +1,5 @@
 /** User-facing guidance: providers, example inputs and plain-language failure explanations. */
+import type { SchemaProperty, ToolDefinition } from "./api";
 
 export type Provider = "mock" | "builtin" | "openai-compatible";
 
@@ -46,28 +47,55 @@ const MODEL_PROMPTS: Record<string, string> = {
   wikipedia_summary: "Use the wikipedia_summary tool to explain write-ahead logging in two sentences.",
 };
 
+/** Valid placeholder values for a workspace tool's required inputs, from its JSON schema. */
+export function sampleArguments(schema: ToolDefinition["input_schema"] | undefined): Record<string, unknown> {
+  const sample = (p: SchemaProperty): unknown => {
+    if (p.enum?.length) return p.enum[0];
+    if (p.type === "boolean") return true;
+    if (p.type === "integer" || p.type === "number") {
+      const low = p.minimum ?? -Infinity,
+        high = p.maximum ?? Infinity;
+      return low <= 1 && 1 <= high ? 1 : Number.isFinite(low) ? low : high;
+    }
+    return "example";
+  };
+  const required = new Set(schema?.required ?? []);
+  return Object.fromEntries(
+    Object.entries(schema?.properties ?? {})
+      .filter(([name]) => required.has(name))
+      .map(([name, p]) => [name, sample(p)]),
+  );
+}
+
 export interface Example {
   label: string;
   input: Record<string, unknown>;
 }
 
 /** Inputs that exercise a version: one per granted tool, a plain request, and, when the
- * version allows several calls per turn, one input that uses up to three tools at once. */
-export function inputExamples(provider: string, tools: string[], perTurn = 1): Example[] {
+ * version allows several calls per turn, one input that uses up to three tools at once.
+ * Workspace HTTP tools get arguments built from the definitions passed in. */
+export function inputExamples(
+  provider: string,
+  tools: string[],
+  perTurn = 1,
+  definitions: Record<string, ToolDefinition | undefined> = {},
+): Example[] {
   if (provider === "builtin") return [{ label: "Any JSON", input: { text: "hello" } }];
   const several = perTurn > 1 ? tools.slice(0, Math.min(3, perTurn)) : [];
+  const args = (name: string) => TOOL_EXAMPLES[name] ?? sampleArguments(definitions[name]?.input_schema);
   if (provider === "mock") {
     const examples: Example[] = [{ label: "Echo the input", input: { text: "hello" } }];
     for (const name of tools)
       examples.push(
         name === "text_length"
           ? { label: "Count text", input: { count_text: "strawberry" } }
-          : { label: "Call " + name, input: { tool_call: { name, arguments: TOOL_EXAMPLES[name] ?? {} } } },
+          : { label: "Call " + name, input: { tool_call: { name, arguments: args(name) } } },
       );
     if (several.length > 1)
       examples.push({
         label: "Call " + several.length + " tools at once",
-        input: { tool_calls: several.map((name) => ({ name, arguments: TOOL_EXAMPLES[name] ?? {} })) },
+        input: { tool_calls: several.map((name) => ({ name, arguments: args(name) })) },
       });
     return examples;
   }
@@ -118,8 +146,13 @@ const FAILURES: Record<string, string> = {
   invalid_expression: "The calculator could not evaluate the expression.",
   tool_timeout: "The tool did not finish in time.",
   tool_output_too_large: "The tool returned more data than its output limit.",
-  tool_destination_denied: "The tool refused a destination outside its allowed host.",
+  tool_destination_denied:
+    "The tool's host is not on this deployment's allow-list (AGENTOS_TOOL_HOSTS), or it resolved to a private address.",
   tool_http_unavailable: "The tool could not reach its web service.",
+  tool_http_busy: "The web service was overloaded or rate-limiting requests, even after one retry for reads.",
+  tool_http_response: "The web service sent an unusable reply, such as a redirect, a server error or malformed JSON.",
+  tool_outcome_unknown:
+    "A worker stopped after sending a POST but before saving the reply. AgentOS never sends a write twice, so check the service before running it again.",
   tool_storage_unavailable: "The tool's sample database is unavailable.",
   inconsistent_step_history: "The saved step history is inconsistent, so the run stopped instead of guessing.",
 };
