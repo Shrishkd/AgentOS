@@ -26,7 +26,7 @@ import { Agents, AgentDetail } from "./Agents";
 import { Runs, RunDetail } from "./Runs";
 import { Analytics, Overview, Workers } from "./Operations";
 import { Tools } from "./Tools";
-import { navigate, request, tokenSecondsLeft, type Session, type Workspace } from "./api";
+import { navigate, request, tokenSecondsLeft, useResource, type Session, type Workspace } from "./api";
 import { Heading, Panel, useAction } from "./ui";
 import "@fontsource-variable/inter/wght.css";
 import "./style.css";
@@ -87,6 +87,15 @@ function Connect({ onConnect, inbox }: { onConnect: (s: Session) => void; inbox:
       </span>
       <h2>{inbox ? "Open a tenant inbox" : "Connect to a workspace"}</h2>
       <p>Use a tenant ID and access token issued by your AgentOS operator.</p>
+      <details className="credentials-help">
+        <summary>Where do I get these?</summary>
+        <p>On the machine running AgentOS, from the repository folder:</p>
+        <pre>python scripts/demo.py</pre>
+        <p>
+          It prints a tenant ID and a 30-minute token, and adds sample tools, agents and runs. For only a new
+          token later, run <code>python scripts/demo.py token</code>.
+        </p>
+      </details>
       <label>
         Tenant ID
         <input
@@ -111,6 +120,17 @@ function Connect({ onConnect, inbox }: { onConnect: (s: Session) => void; inbox:
       </button>
     </form>
   );
+}
+
+function PendingBadge({ session }: { session: Session }) {
+  // Shares the overview query, so the count costs no extra request on the overview page.
+  const q = useResource<{ pending_approvals: number }>(session, "/overview");
+  const pending = q.data?.pending_approvals ?? 0;
+  return pending ? (
+    <span className="nav-badge" aria-label={pending + " pending"}>
+      {pending > 99 ? "99+" : pending}
+    </span>
+  ) : null;
 }
 
 function ServiceSummary() {
@@ -339,6 +359,7 @@ function App() {
             >
               <Icon />
               {label}
+              {p === "/approvals" && session && <PendingBadge session={session} />}
             </a>
           ))}
         </nav>
