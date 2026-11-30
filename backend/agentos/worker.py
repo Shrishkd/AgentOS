@@ -11,6 +11,7 @@ from . import probe
 from .config import tool_hosts
 from .runtime import CONSUMER, STREAM, log_error, pause, serve
 from .scheduler import Claim, ClaimOutcome, LeaseLost, RetryScheduled, RunInterrupted, Scheduler
+from .mcp_sync import discovery_loop
 from .model_engine import ModelEngine
 from .telemetry import execution_span, failed, set_outcome
 from .providers import ChatAdapter, MockAdapter, ModelFailure, Prices
@@ -139,6 +140,8 @@ async def run_slots(cfg, nc, stop, scheduler, models):
     worker = uuid4()
     await scheduler.register(worker, cfg.worker_capacity)
     tasks = [asyncio.create_task(slot(nc, scheduler, worker, stop, models)) for _ in range(cfg.worker_capacity)]
+    # MCP discovery runs beside the slots so a slow server never delays heartbeats or runs.
+    discovery = asyncio.create_task(discovery_loop(scheduler.engine, cfg.secrets_private_key_file, stop))
     try:
         while not stop.is_set():
             if nc.is_closed or any(task.done() for task in tasks):
@@ -163,9 +166,9 @@ async def run_slots(cfg, nc, stop, scheduler, models):
             await scheduler.drain(worker)
             await asyncio.wait(tasks, timeout=8)
         finally:
-            for task in tasks:
+            for task in [*tasks, discovery]:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(*tasks, discovery, return_exceptions=True)
         await scheduler.drain(worker, stopped=True)
 
 
