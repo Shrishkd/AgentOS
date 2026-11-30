@@ -56,6 +56,7 @@ if ($reportId) { Invoke-RestMethod -Uri "$root/reports/$reportId" -Headers $head
 | `web_search` | Returns up to five English Wikipedia page titles for the approved query. | Approval required |
 | `http_get` | Reads a bounded UTF-8 response from the approved HTTPS URL on `www.rfc-editor.org`. | Approval required |
 | `wikipedia_summary` | Returns up to 4,000 characters of an English Wikipedia article's introduction, following redirects, or `found: false`. | Approval required |
+| Workspace HTTP tools | Call a web service on a host the operator allows. A tenant administrator defines them. [Define an HTTP tool](http-tools.md) | POST always; GET when the definition asks |
 
 The dashboard's **Tools** page lists every deployed tool with its inputs, timeout, output limit and whether it needs approval. Tenant administrators install, disable and re-enable tools there. Through the API, use `GET /tools/catalog` to inspect the deployed schemas, timeouts, output limits and risks. A tenant administrator registers a version with `POST /tools` and can disable it with `PATCH /tools/{id}` and `{"enabled":false}`. Grant the registered ID when publishing an agent version. The worker advertises only enabled, recognized, granted versions to the model.
 

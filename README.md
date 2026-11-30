@@ -38,6 +38,7 @@ Workers resume interrupted model runs from committed checkpoints. The recovery s
 | --- | --- |
 | [Inspect an execution](docs/operations/observability.md) | Resume a live event stream, trace a retry across workers and reconcile token and cost totals |
 | [Review a protected action](docs/operations/tool-approvals.md) | Install a tenant tool, inspect a pending report in the approval inbox and verify the resulting effect |
+| [Define an HTTP tool](docs/operations/http-tools.md) | Let agents call a web service on an allowed host, with typed inputs, versions and approval for writes |
 | [Technical specification](docs/architecture/overview.md) | System boundaries, guarantees and the path of a run |
 | [Execution lifecycle](docs/architecture/execution-lifecycle.md) | State transitions, scheduling and transaction boundaries |
 | [Crash recovery](docs/architecture/crash-recovery.md) | What happens when a worker dies before or after an external call |
