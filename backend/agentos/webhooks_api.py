@@ -22,7 +22,8 @@ from .webhooks import EVENTS, TEST_EVENT, HostNotAllowed, new_secret, target
 
 router = APIRouter(prefix="/v1/tenants/{tenant_id}", tags=["Webhooks"])
 MAX_WEBHOOKS = 20
-Event = Literal["run.succeeded", "run.failed", "run.cancelled", "run.timed_out", "run.waiting_for_approval"]
+Event = Literal["run.succeeded", "run.failed", "run.cancelled", "run.timed_out", "run.waiting_for_approval",
+                "budget.threshold_reached", "budget.limit_reached"]
 WEBHOOKS = """SELECT t.id,t.url,t.description,t.events,t.include_output,t.enabled,t.disabled_reason,
     t.created_at,t.updated_at,
     (SELECT s.created_at FROM webhook_secrets s WHERE s.webhook_id=t.id AND s.expires_at IS NULL) AS secret_created_at,

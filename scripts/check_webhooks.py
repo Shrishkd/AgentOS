@@ -74,7 +74,8 @@ def check_webhooks(base, run_path, developer, compose, sql, browser=False):
     # Only administrators manage webhooks, and only on hosts the operator allows.
     assert call("/webhooks/hosts", token=developer) == {"hosts": ["hooks.fixture.test"],
         "local_hosts": ["hooks.fixture.internal"], "events": ["run.succeeded", "run.failed", "run.cancelled",
-                                                              "run.timed_out", "run.waiting_for_approval"]}
+                                                              "run.timed_out", "run.waiting_for_approval",
+                                                              "budget.threshold_reached", "budget.limit_reached"]}
     call("/webhooks", token=developer, expected=403)
     call("/webhooks", "POST", {"url": LOCAL + "/ok", "events": ["run.failed"]}, developer, 403)
     assert "hooks.example.com" in refused({"url": "https://hooks.example.com/x", "events": ["run.failed"]},

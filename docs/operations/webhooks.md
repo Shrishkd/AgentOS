@@ -1,6 +1,6 @@
 # Receive webhooks when runs finish
 
-A webhook tells another system that a run has finished or is waiting for a reviewer, as soon as it happens, so the system does not need to keep checking. AgentOS sends a signed `POST` to an HTTPS endpoint you choose. Signatures follow the [Standard Webhooks](https://www.standardwebhooks.com/) specification, so its libraries for many languages can verify them.
+A webhook tells another system that a run has finished or is waiting for a reviewer, or that spending has reached a budget alert, as soon as it happens, so the system does not need to keep checking. AgentOS sends a signed `POST` to an HTTPS endpoint you choose. Signatures follow the [Standard Webhooks](https://www.standardwebhooks.com/) specification, so its libraries for many languages can verify them.
 
 ## Allow the receiver's host
 
@@ -42,9 +42,11 @@ The response includes the signing secret, such as `whsec_kS0Y…`, **once**. Cop
 | `run.cancelled` | A run was cancelled. |
 | `run.timed_out` | A run passed its deadline. |
 | `run.waiting_for_approval` | A tool call needs a reviewer. `approvals` lists what to review. |
+| `budget.threshold_reached` | This month's spending reached one of the budget's alert thresholds. [Set a monthly budget](budgets.md) |
+| `budget.limit_reached` | This month's spending reached the budget's limit. |
 | `webhook.test` | You chose **Send test event**, or called `POST /webhooks/{id}/test`. It is sent even while the webhook is paused. |
 
-A delivery is queued in the same database transaction as the run's state change. A state change is never lost, and a change that rolled back is never reported.
+A delivery is queued in the same database transaction as the run's state change, or as the usage that reached a budget alert. An event is never lost, and a change that rolled back is never reported.
 
 ## What arrives
 
@@ -67,6 +69,12 @@ A `run.waiting_for_approval` event adds the calls to review:
 
 ```json
 "approvals": [{"id": "68ddf567-…", "tool_name": "save_report", "risk": "high", "expires_at": "2026-11-30T17:21:51Z"}]
+```
+
+A budget event describes the month instead of a run. Its amounts are decimal strings:
+
+```json
+{"type":"budget.limit_reached","timestamp":"2026-12-28T16:02:44.108Z","data":{"tenant_id":"9dcd5de7-…","budget":{"period":"2026-12","threshold_percent":100,"monthly_limit_usd":"50","spent_usd":"50.0071","enforcement":"block","resets_at":"2027-01-01T00:00:00Z"}}}
 ```
 
 ## Verify a delivery

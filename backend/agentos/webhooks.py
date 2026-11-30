@@ -1,4 +1,4 @@
-"""Signed webhooks for run events, in the Standard Webhooks format.
+"""Signed webhooks for run and budget events, in the Standard Webhooks format.
 
 Each webhook has its own signing secret. The API shows it to the administrator once and seals it to the
 workers' key like a workspace secret, so the API can create a secret but never read it back. A delivery
@@ -28,7 +28,10 @@ import httpx
 from .config import webhook_hosts
 from .domain import State
 
-EVENTS = ("run.succeeded", "run.failed", "run.cancelled", "run.timed_out", "run.waiting_for_approval")
+RUN_EVENTS = ("run.succeeded", "run.failed", "run.cancelled", "run.timed_out", "run.waiting_for_approval")
+# A budget event's body is written when it is queued, since it describes the month, not a run.
+BUDGET_EVENTS = ("budget.threshold_reached", "budget.limit_reached")
+EVENTS = RUN_EVENTS + BUDGET_EVENTS
 TEST_EVENT = "webhook.test"
 STATE_EVENTS = {State.SUCCEEDED: "run.succeeded", State.FAILED: "run.failed", State.CANCELLED: "run.cancelled",
                 State.TIMED_OUT: "run.timed_out", State.WAITING_FOR_APPROVAL: "run.waiting_for_approval"}
