@@ -1,6 +1,23 @@
 import { useState } from "react";
-import { Activity, CheckCheck, CircleAlert, Layers3, ListTree, Timer } from "lucide-react";
-import { money, number, short, time, usePages, useResource, type Run, type Session, type Usage } from "./api";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Activity, ArrowRight, Check, CheckCheck, CircleAlert, ClipboardCheck, Cpu, ListTree, Plus, Timer } from "lucide-react";
+import {
+  canWrite,
+  money,
+  number,
+  request,
+  short,
+  time,
+  usePages,
+  useResource,
+  type Agent,
+  type ModelOption,
+  type Run,
+  type Session,
+  type Tool,
+  type Usage,
+} from "./api";
+import { RunVolumeChart, TrendColumns, fillDays, type DayVolume } from "./charts";
 import { Heading, More, Panel, ResultState, RunTable, Status, Table } from "./ui";
 
 interface Counts {
@@ -23,7 +40,7 @@ interface Worker {
 }
 interface AnalyticsData {
   since: string;
-  days: { day: string; runs: number; failures: number; finished: number; duration: number | null }[];
+  days: (DayVolume & { finished: number; duration: number | null })[];
   models: {
     model: string;
     provider: string;
@@ -36,49 +53,156 @@ interface AnalyticsData {
   tools: { name: string; steps: number; dispatches: number; failures: number }[];
 }
 
+function GettingStarted({ s, total }: { s: Session; total: number }) {
+  const tools = usePages<Tool>(s, "/tools", 30000),
+    agents = usePages<Agent>(s, "/agents", 30000);
+  if (!tools.data || !agents.data) return null;
+  const steps = [
+    { label: "Install a tool", done: tools.data.pages[0].items.some((t) => t.enabled), href: "/tools" },
+    { label: "Create an agent and publish a version", done: agents.data.pages[0].items.length > 0, href: "/agents" },
+    { label: "Start a run", done: total > 0, href: "/agents" },
+  ];
+  if (steps.every((step) => step.done)) return null;
+  return (
+    <section className="panel getting-started" aria-label="Getting started">
+      <div className="panel-head">
+        <h2>Get started</h2>
+        <span className="muted">
+          {steps.filter((step) => step.done).length} of {steps.length} done
+        </span>
+      </div>
+      <ol>
+        {steps.map((step, i) => (
+          <li key={step.label} className={step.done ? "done" : ""}>
+            <span className="step-mark">{step.done ? <Check size={14} /> : i + 1}</span>
+            {step.done ? (
+              <span>{step.label}</span>
+            ) : (
+              <a href={step.href}>
+                {step.label} <ArrowRight size={14} />
+              </a>
+            )}
+          </li>
+        ))}
+      </ol>
+      <p className="panel-note">
+        Or run <code>python scripts/demo.py</code> on the AgentOS host to create sample tools, agents and runs.
+      </p>
+    </section>
+  );
+}
+
+function WeekTile({ s }: { s: Session }) {
+  const q = useResource<AnalyticsData>(s, "/analytics?days=14", 30000);
+  if (!q.data) return <article className="metric metric-hero" aria-busy="true" />;
+  const values = fillDays(q.data.since, q.data.days).map((d) => d.runs);
+  const current = values.slice(-7).reduce((a, b) => a + b, 0),
+    previous = values.slice(-14, -7).reduce((a, b) => a + b, 0);
+  const delta = current - previous;
+  return (
+    <article className="metric metric-hero">
+      <div>
+        <span>Runs, last 7 days</span>
+        <ListTree size={18} />
+      </div>
+      <strong>{number(current)}</strong>
+      <small className="muted">
+        {delta === 0 ? "Same as" : (delta > 0 ? "+" : "−") + number(Math.abs(delta)) + " vs"} the previous 7
+        days
+      </small>
+      <TrendColumns values={values} current={7} label="Runs per day over the last 14 UTC days" />
+    </article>
+  );
+}
+
+function SuccessTile({ s }: { s: Session }) {
+  const q = useResource<AnalyticsData>(s, "/analytics?days=7", 30000);
+  const finished = q.data?.days.reduce((n, d) => n + Number(d.finished), 0) ?? 0,
+    succeeded = q.data?.days.reduce((n, d) => n + Number(d.succeeded), 0) ?? 0;
+  return (
+    <article className="metric">
+      <div>
+        <span>Success rate, last 7 days</span>
+        <CheckCheck size={18} />
+      </div>
+      <strong>{finished ? Math.round((100 * succeeded) / finished) + "%" : "—"}</strong>
+      <small className="muted">
+        {finished ? `${number(succeeded)} of ${number(finished)} finished runs` : "No finished runs yet"}
+      </small>
+    </article>
+  );
+}
+
 export function Overview({ session: s }: { session: Session }) {
   const counts = useResource<Counts>(s, "/overview"),
     usage = useResource<Usage>(s, "/usage"),
+    models = useResource<{ items: ModelOption[] }>(s, "/models", 15000),
     recent = useResource<{ items: Run[] }>(s, "/runs?limit=6");
-  const cards = [
-    ["Total runs", "total", ListTree],
-    ["Succeeded", "succeeded", CheckCheck],
-    ["Failed", "failed", CircleAlert],
-    ["Running", "running", Activity],
-  ] as const;
+  const c = counts.data;
+  const remote = models.data?.items.filter((m) => m.provider === "openai-compatible") ?? [];
+  const local = models.data?.items.find((m) => m.provider === "mock");
   return (
     <>
       <Heading title="Overview">
-        <a className="refresh" href="/runs">
-          Explore runs
-        </a>
+        <div className="heading-actions">
+          {canWrite(s) && (
+            <a className="primary" href="/agents">
+              <Plus size={16} /> New agent
+            </a>
+          )}
+          <a className="refresh" href="/runs">
+            Explore runs
+          </a>
+        </div>
       </Heading>
+      <p className="context-line">
+        Workspace <strong>{s.workspace.slug}</strong> · signed in as {s.workspace.role}
+      </p>
+      {c && canWrite(s) && <GettingStarted s={s} total={c.total} />}
       <ResultState query={counts} />
-      {counts.data && (
+      {c && (
         <div className="metrics">
-          {cards.map(([label, key, Icon]) => (
-            <article className={"metric metric-" + key} key={key}>
-              <div>
-                <span>{label}</span>
-                <Icon size={19} />
-              </div>
-              <strong>{number(counts.data[key])}</strong>
-            </article>
-          ))}
+          <WeekTile s={s} />
+          <SuccessTile s={s} />
+          <article className="metric">
+            <div>
+              <span>Active now</span>
+              <Activity size={18} />
+            </div>
+            <strong>{number(c.running + c.queued)}</strong>
+            <small className="muted">
+              {number(c.running)} running · {number(c.queued)} queued
+            </small>
+          </article>
+          <article className={"metric" + (c.pending_approvals ? " metric-attention" : "")}>
+            <div>
+              <span>Pending approvals</span>
+              <ClipboardCheck size={18} />
+            </div>
+            <strong>{number(c.pending_approvals)}</strong>
+            <small>
+              {c.pending_approvals ? (
+                <a href="/approvals">Review in the inbox</a>
+              ) : (
+                <span className="muted">Nothing waiting</span>
+              )}
+            </small>
+          </article>
         </div>
       )}
       <div className="overview-pair">
-        <Panel title="Execution queue" action={<Layers3 size={18} />}>
-          {counts.data && (
+        <Panel title="Capacity" action={<Cpu size={18} />}>
+          <ResultState query={models} />
+          {c && (
             <dl className="readings">
-              <dt>Queued runs</dt>
-              <dd>{number(counts.data.queued)}</dd>
-              <dt>Healthy tenant workers</dt>
-              <dd>{number(counts.data.healthy_workers)}</dd>
-              <dt>
-                <a href="/approvals">Pending approvals</a>
-              </dt>
-              <dd>{number(counts.data.pending_approvals)}</dd>
+              <dt>Healthy workers</dt>
+              <dd>{number(local?.workers ?? c.healthy_workers)}</dd>
+              <dt>Execution slots</dt>
+              <dd>{number(local?.slots ?? 0)}</dd>
+              <dt>Tenant concurrency limit</dt>
+              <dd>{number(s.workspace.concurrency_limit)}</dd>
+              <dt>Real models served</dt>
+              <dd>{remote.length ? remote.map((m) => m.model).join(", ") : "None"}</dd>
             </dl>
           )}
         </Panel>
@@ -162,7 +286,13 @@ export function Workers({ session: s }: { session: Session }) {
 
 export function Analytics({ session: s }: { session: Session }) {
   const [period, setPeriod] = useState(7);
-  const q = useResource<AnalyticsData>(s, "/analytics?days=" + period),
+  const q = useQuery({
+      queryKey: [s.key, "/analytics", period],
+      queryFn: ({ signal }) => request<AnalyticsData>(s, "/analytics?days=" + period, { signal }),
+      placeholderData: keepPreviousData,
+      refetchInterval: 10000,
+      retry: false,
+    }),
     d = q.data;
   const finished = d?.days.reduce((n, r) => n + r.finished, 0) ?? 0,
     failed = d?.days.reduce((n, r) => n + r.failures, 0) ?? 0;
@@ -208,24 +338,10 @@ export function Analytics({ session: s }: { session: Session }) {
               <strong>{finished ? (duration / finished).toFixed(1) + " s" : "—"}</strong>
             </article>
           </div>
-          <Panel title="Daily execution volume" action={<span className="muted">UTC</span>}>
-            {d.days.length ? (
-              <div className="trend">
-                {d.days.map((r) => (
-                  <div className="trend-row" key={r.day}>
-                    <time>{r.day}</time>
-                    <div className="track">
-                      <i style={{ width: (100 * r.runs) / max + "%" }} />
-                    </div>
-                    <span>
-                      {r.runs} runs · {r.failures} failed
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="empty">No executions in this period.</p>
-            )}
+          <Panel title="Runs per day by outcome" action={<span className="muted">UTC days</span>}>
+            <div className={q.isPlaceholderData ? "refetching" : undefined}>
+              <RunVolumeChart days={fillDays(d.since, d.days)} />
+            </div>
           </Panel>
           <Panel title="Tokens by model">
             <Table
