@@ -20,6 +20,8 @@ from check_approvals import check_approvals
 from check_http_tools import check_http_tools
 from check_secrets import check_secrets
 from check_mcp import check_mcp
+from check_webhooks import check_webhooks
+from check_cli import check_cli
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -118,6 +120,8 @@ def main(browser: bool, observability: bool, benchmark_report: Path | None = Non
         check_http_tools(base, run_path, token, compose, sql, browser)
         check_secrets(base, run_path, token, compose, sql, browser)
         check_mcp(base, run_path, token, compose, sql, browser)
+        check_webhooks(base, run_path, token, compose, sql, browser)
+        check_cli(base, run_path, token, compose, sql)
         check_workers(base, run_path, token, compose, sql)
         recovery = check_recovery(base, run_path, token, remote, compose, sql)
         if benchmark_report:

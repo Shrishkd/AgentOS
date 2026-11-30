@@ -8,6 +8,15 @@ services:
       default:
         # An allowed tool host that resolves to a private Docker address, which egress must refuse.
         aliases: [api.fixture.test]
+  webhook-fixture:
+    image: python:3.12-slim
+    command: ["python", "/fixture.py"]
+    volumes:
+      - ./scripts/fixtures/webhook_receiver.py:/fixture.py:ro
+    networks:
+      default:
+        # One name on each webhook list. The public one resolves to a private address, which workers refuse.
+        aliases: [hooks.fixture.test, hooks.fixture.internal]
   worker:
     init: true
     volumes:
@@ -19,6 +28,8 @@ services:
       AGENTOS_MODEL_INPUT_USD_PER_MILLION: "1"
       AGENTOS_MODEL_OUTPUT_USD_PER_MILLION: "2"
       AGENTOS_TOOL_HOSTS: api.fixture.test,api.open-meteo.com
+      AGENTOS_WEBHOOK_HOSTS: hooks.fixture.test
+      AGENTOS_WEBHOOK_LOCAL_HOSTS: hooks.fixture.internal
   publisher:
     init: true
     volumes:
@@ -27,5 +38,7 @@ services:
     init: true
     environment:
       AGENTOS_TOOL_HOSTS: api.fixture.test,api.open-meteo.com
+      AGENTOS_WEBHOOK_HOSTS: hooks.fixture.test
+      AGENTOS_WEBHOOK_LOCAL_HOSTS: hooks.fixture.internal
     volumes:
       - ./scripts/fixtures/crash_process.py:/crash_process.py:ro
