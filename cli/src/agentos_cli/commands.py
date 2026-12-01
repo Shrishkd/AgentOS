@@ -1,4 +1,5 @@
-"""The agentos command: run and schedule agents, follow runs, review approvals, and manage webhooks and the budget.
+"""The agentos command: ask or run agents, schedule them, follow runs, review approvals, and manage webhooks
+and the budget.
 
 Results go to standard output and progress to standard error, so `agentos run ... > answer.txt` keeps
 only the answer. Exit codes: 0 the run succeeded or the command worked, 1 the run failed, timed out or
@@ -17,6 +18,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 from time import monotonic, sleep
+from uuid import uuid4
 
 from . import __version__, config
 from .api import TERMINAL, Api, ApiError
@@ -56,6 +58,12 @@ def table(headers: list[str], rows: list[list], empty: str) -> None:
         print("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip())
 
 
+def expires(expiry: datetime) -> str:
+    """The local time a token expires, with the date when that is not today, as for an eight-hour token."""
+    local = expiry.astimezone()
+    return f"{local:%H:%M}" if local.date() == datetime.now().astimezone().date() else f"{local:%b %d %H:%M}"
+
+
 def client(args) -> Api:
     profile = config.load(args.url, args.tenant)
     if not profile.tenant or not profile.token:
@@ -85,7 +93,7 @@ def login(args) -> int:
     expiry = config.token_expiry(token)
     err(f"Logged in to {workspace['slug']} as {workspace['role']} at {saved.url}. Saved to {path}.")
     if expiry:
-        err(f"The token expires at {expiry.astimezone():%H:%M}. Log in again with a new token after that.")
+        err(f"The token expires at {expires(expiry)}. Log in again with a new token after that.")
     return OK
 
 
@@ -108,7 +116,7 @@ def whoami(args) -> int:
           f"{workspace['submissions_per_minute']} submissions a minute")
     if expiry:
         left = (expiry - datetime.now(UTC)).total_seconds()
-        print(f"Token       {'expires' if left > 0 else 'expired'} at {expiry.astimezone():%H:%M}")
+        print(f"Token       {'expires' if left > 0 else 'expired'} at {expires(expiry)}")
     return OK
 
 
@@ -126,8 +134,9 @@ def agents(args) -> int:
     if args.json:
         emit([{**agent, "published_version": version} for agent, version in rows])
         return OK
-    table(["AGENT", "PUBLISHED", "MODEL", "ID"],
-          [[agent["name"], f"v{v['number']}" if v else "-", f"{v['provider']}/{v['model']}" if v else "-", agent["id"]]
+    table(["AGENT", "PUBLISHED", "MODEL", "ROUTING", "ID"],
+          [[agent["name"], f"v{v['number']}" if v else "-", f"{v['provider']}/{v['model']}" if v else "-",
+            "on" if agent.get("routable", True) else "off", agent["id"]]
            for agent, v in rows], "No agents yet. Create one in the dashboard.")
     return OK
 
@@ -255,6 +264,66 @@ def run(args) -> int:
     except TimeoutError:
         err(f"Still running after {args.timeout:g} s. Follow it with: agentos watch {submitted['id']}")
         return STILL_RUNNING
+
+
+# Requests in plain language --------------------------------------------------------------------------
+
+
+def decided(api: Api, route: dict, deadline: float | None) -> dict:
+    """Wait until a worker has chosen the request's agent, or decided that none fits."""
+    started, noted = monotonic(), False
+    while route["status"] == "pending":
+        if deadline is not None and monotonic() >= deadline:
+            raise TimeoutError("No agent was chosen in time.")
+        if not noted and monotonic() - started > 10:
+            err("  No worker has routed the request yet. Check that a worker is running.")
+            noted = True
+        sleep(1)
+        route = api.get(f"/routes/{route['id']}")
+    return route
+
+
+def ask(args) -> int:
+    """Ask in plain language. The router chooses the agent; its run is then followed like agentos run."""
+    api = client(args)
+    prompt = " ".join(args.prompt).strip()
+    if prompt == "-":
+        prompt = sys.stdin.read().strip()
+    if not prompt:
+        raise UsageError("Say what you need, as in: agentos ask \"What's the weather in Tokyo right now?\"")
+    deadline = None if args.timeout is None else monotonic() + args.timeout
+    route = api.post("/routes", {"prompt": prompt, "priority": args.priority}, key=args.key or str(uuid4()))
+    err(f"Request {route['id'][:8]} sent. Choosing an agent...")
+    try:
+        route = decided(api, route, deadline)
+    except TimeoutError:
+        err(f"No agent was chosen within {args.timeout:g} s. The request is still waiting for a worker.")
+        return STILL_RUNNING
+    if route["status"] != "routed":
+        if args.json:
+            emit({"route": route, "run": None})
+        reason = route["reason"] or route["failure"] or route["status"]
+        err(("No agent fits the request: " if route["status"] == "unmatched" else "No run started: ") + reason)
+        return RUN_FAILED
+    how = f"the model {route['model']}" if route["method"] == "model" else "matching words"
+    err(f"Routed to {route['agent_name']} v{route['agent_version_number']} by {how}: {route['reason']}")
+    current = api.get(f"/runs/{route['run_id']}")
+    if args.no_wait:
+        if args.json:
+            emit({"route": route, "run": current})
+        else:
+            print(current["id"])
+        return OK
+    try:
+        remaining = None if deadline is None else max(0.0, deadline - monotonic())
+        final = follow(api, current, remaining)
+    except TimeoutError:
+        err(f"Still running after {args.timeout:g} s. Follow it with: agentos watch {current['id']}")
+        return STILL_RUNNING
+    if args.json:
+        emit({"route": route, "run": final})
+        return OK if final["status"] == "SUCCEEDED" else RUN_FAILED
+    return finish(final, False)
 
 
 def find_run(api: Api, reference: str) -> dict:
@@ -641,18 +710,28 @@ def listen(args) -> int:
     """Receive webhooks here through a temporary webhook that is removed on exit."""
     api = client(args)
     endpoint = args.forward_url or f"http://host.docker.internal:{args.port}/"
+    description = f"agentos listen on {socket.gethostname()}"[:200]
     try:
         server = Receiver((args.bind, args.port), "", printer(args.json, sys.stdout, sys.stderr))
     except OSError as error:
         raise UsageError(f"Cannot listen on {args.bind}:{args.port}: {error}. Choose another --port.") from None
     try:
         hook = api.post("/webhooks", {"url": endpoint, "events": args.event or list(EVENTS),
-                                      "description": f"agentos listen on {socket.gethostname()}"[:200],
+                                      "description": description,
                                       "include_output": args.include_output})
     except ApiError:
         server.server_close()
         raise
     server.secret = hook["secret"]
+    # A listener closed without stopping, for example with its terminal window, leaves its temporary webhook
+    # behind. This listener now holds the address, so a webhook with that address and description is a leftover.
+    for leftover in api.pages("/webhooks"):
+        if leftover["id"] != hook["id"] and leftover["url"] == endpoint and leftover["description"] == description:
+            try:
+                api.call("DELETE", f"/webhooks/{leftover['id']}")
+                err(f"Removed webhook {leftover['id'][:8]}, left behind by an earlier listener on this address.")
+            except ApiError:
+                pass
 
     def stop(*_):
         raise KeyboardInterrupt
@@ -724,6 +803,14 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument("--priority", type=int, default=0, choices=range(10), metavar="0-9")
     sub.add_argument("--key", help="idempotency key: repeating a submission with the same key returns the same run")
     sub.add_argument("--no-wait", action="store_true", help="print the run ID and return at once")
+    sub.add_argument("--timeout", type=float, help="stop waiting after this many seconds (exit 4)")
+
+    sub = command("ask", ask, "Ask in plain language. The router chooses the agent, then the answer is printed.")
+    sub.add_argument("prompt", nargs="+", help="what you need, such as \"What's the weather in Tokyo?\", or - for "
+                     "standard input")
+    sub.add_argument("--priority", type=int, default=0, choices=range(10), metavar="0-9")
+    sub.add_argument("--key", help="idempotency key: repeating a request with the same key returns the same one")
+    sub.add_argument("--no-wait", action="store_true", help="print the run ID once an agent is chosen, and return")
     sub.add_argument("--timeout", type=float, help="stop waiting after this many seconds (exit 4)")
 
     sub = command("watch", watch, "Follow a run until it ends, then print its answer.")
@@ -826,7 +913,8 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument("--event", action="append", choices=EVENTS, help="repeat for each event; default all")
     sub.add_argument("--include-output", action="store_true", help="include run output in run.succeeded events")
     sub.add_argument("--no-test", action="store_true", help="do not send a test event at start")
-    sub.add_argument("--keep", action="store_true", help="keep the webhook when you stop listening")
+    sub.add_argument("--keep", action="store_true",
+                     help="keep the webhook when you stop listening, until a later listen on this address")
     return root
 
 

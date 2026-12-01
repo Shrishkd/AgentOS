@@ -347,3 +347,81 @@ def test_schedule_preview_prints_the_next_times(api, capsys):
     assert capsys.readouterr().out.startswith("Every 15 minutes (UTC)\n")
     query = [s[2] for s in api.seen if s[1].endswith("/schedules/preview")][-1]
     assert query == {"cron": ["*/15 * * * *"], "timezone": ["UTC"]}
+
+
+ROUTE_ID = "66666666-6666-4666-8666-666666666666"
+
+
+def route(status, **extra):
+    return {"id": ROUTE_ID, "status": status, "prompt": "my printer is on fire", "priority": 0, "method": None,
+            "agent_id": None, "agent_name": None, "agent_version_id": None, "agent_version_number": None,
+            "run_id": None, "run_status": None, "reason": None, "failure": None, "candidates": [], "model": None,
+            **extra}
+
+
+ROUTED = route("routed", method="model", model="gpt-test", agent_id=AGENT["id"], agent_name="Support triage",
+               agent_version_id=VERSIONS[1]["id"], agent_version_number=2, run_id=RUN_ID,
+               reason="It triages support requests.")
+
+
+def test_ask_lets_the_router_choose_and_prints_the_answer(api, capsys):
+    api.route("POST", "/routes", route("pending"), 202)
+    api.route("GET", f"/routes/{ROUTE_ID}", ROUTED)
+    api.route("GET", f"/runs/{RUN_ID}/events", [state("SUCCEEDED", 4)])
+    runs = iter([run("QUEUED", revision=2), run("SUCCEEDED", output={"answer": "Unplug it."})])
+    api.route("GET", f"/runs/{RUN_ID}", lambda _: (200, next(runs)))
+    # Words need no quotes.
+    assert main(["ask", "my", "printer", "is", "on", "fire"]) == 0
+    out, err = capsys.readouterr()
+    assert out == "Unplug it.\n"
+    assert "Routed to Support triage v2 by the model gpt-test: It triages support requests." in err
+    asked = next(s for s in api.seen if s[0] == "POST")
+    assert asked[3] == {"prompt": "my printer is on fire", "priority": 0} and asked[4]["Idempotency-Key"]
+
+
+def test_ask_exits_1_when_no_agent_fits(api, capsys):
+    api.route("POST", "/routes", route("unmatched", method="model", reason="Nobody fixes printers."), 202)
+    assert main(["ask", "my printer is on fire"]) == 1
+    assert "No agent fits the request: Nobody fixes printers." in capsys.readouterr().err
+    api.route("POST", "/routes", route("failed", method="keywords", failure="quota_exceeded"), 202)
+    assert main(["ask", "my printer is on fire", "--json"]) == 1
+    out, err = capsys.readouterr()
+    assert json.loads(out)["route"]["failure"] == "quota_exceeded" and "No run started: quota_exceeded" in err
+
+
+def test_ask_can_return_once_an_agent_is_chosen(api, capsys):
+    api.route("POST", "/routes", ROUTED, 202)
+    api.route("GET", f"/runs/{RUN_ID}", run("QUEUED"))
+    assert main(["ask", "printer fire", "--no-wait", "--key", "abc", "--priority", "3"]) == 0
+    assert capsys.readouterr().out == RUN_ID + "\n"
+    asked = next(s for s in api.seen if s[0] == "POST")
+    assert asked[3]["priority"] == 3 and asked[4]["Idempotency-Key"] == "abc"
+
+
+def test_a_token_that_expires_on_another_day_shows_the_date(api, capsys):
+    assert main(["whoami"]) == 0
+    # The test token expires in the year 2100.
+    assert __import__("re").search(r"Token +expires at [A-Z][a-z]{2} \d\d \d\d:\d\d", capsys.readouterr().out)
+
+
+def test_listen_replaces_a_webhook_an_earlier_listener_left_behind(api, capsys, monkeypatch):
+    from agentos_cli import commands
+    hook = {"id": "77777777-7777-4777-8777-777777777777", "secret": "whsec_" + "A" * 43}
+    endpoint = "http://host.docker.internal:0/"
+    description = "agentos listen on " + __import__("socket").gethostname()
+    leftover = {"id": "88888888-8888-4888-8888-888888888888", "url": endpoint, "description": description}
+    elsewhere = {"id": "99999999-9999-4999-8999-999999999999", "url": "http://host.docker.internal:9/",
+                 "description": description}
+    api.route("POST", "/webhooks", hook, 201)
+    api.route("GET", "/webhooks", {"items": [{**hook, "url": endpoint, "description": description}, leftover,
+                                             elsewhere], "next_cursor": None})
+    for item in (hook, leftover):
+        api.route("DELETE", f"/webhooks/{item['id']}", None, 204)
+
+    def stop(self, poll_interval=0.5):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(commands.Receiver, "serve_forever", stop)
+    assert main(["listen", "--port", "0", "--no-test"]) == 0
+    deleted = [s[1].rsplit("/", 1)[1] for s in api.seen if s[0] == "DELETE"]
+    assert deleted == [leftover["id"], hook["id"]]
+    assert "left behind by an earlier listener" in capsys.readouterr().err

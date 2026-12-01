@@ -60,6 +60,22 @@ If a tool call needs review, `run` says so and how to approve it, then keeps wai
 | 3 | The API refused the request or could not be reached, for example an expired token. |
 | 4 | `--timeout` passed before the run finished. |
 
+## Ask in plain language
+
+```powershell
+agentos ask "What's the weather in Tokyo right now?"
+```
+
+```text
+Request 3f1c9a20 sent. Choosing an agent...
+Routed to Demo assistant (openai/gpt-oss-120b) v1 by the model openai/gpt-oss-120b: The user asks for current weather, which the Demo assistant can provide using its weather tool.
+  running
+  succeeded
+Tokyo is currently 11.4 °C with a light wind of 4.8 km/h.
+```
+
+`ask` lets the router choose the agent, then follows its run like `run` does. Quotes are optional: `agentos ask is it raining in Paris` works too, and `-` reads the request from standard input. It exits 1 when no agent fits the request, and takes `--no-wait`, `--timeout`, `--priority`, `--key` and `--json` (which prints the route and the run). `agentos agents` shows whether routing is on for each agent. [Ask in plain language](routing.md)
+
 ## Follow and inspect runs
 
 ```powershell
@@ -134,7 +150,7 @@ Listening on 127.0.0.1:8787. AgentOS delivers to http://host.docker.internal:878
 22:44:02  budget.threshold_reached  80% of $50: $40.03 spent in 2026-12
 ```
 
-`listen` adds a temporary webhook for every event, sends a test event and checks each delivery's signature and timestamp as a real receiver should. It answers a delivery that fails the check with 401, so AgentOS records a failure. Ctrl+C removes the webhook, and so do Ctrl+Break on Windows and SIGTERM or SIGHUP elsewhere. A webhook left by a killed process can be removed with `agentos webhooks remove`. `--keep` leaves it in place and prints its secret.
+`listen` adds a temporary webhook for every event, sends a test event and checks each delivery's signature and timestamp as a real receiver should. It answers a delivery that fails the check with 401, so AgentOS records a failure. Ctrl+C removes the webhook, and so do Ctrl+Break on Windows and SIGTERM or SIGHUP elsewhere. A listener that was killed, for example by closing its terminal tab, leaves its webhook behind: the next `agentos listen` on the same address removes it, or remove it with `agentos webhooks remove`. `--keep` leaves the webhook in place and prints its secret, until a later `listen` on the same address replaces it.
 
 It needs `host.docker.internal` in `AGENTOS_WEBHOOK_LOCAL_HOSTS`, which the local Compose stack sets. For AgentOS on another machine, give an address it can reach with `--forward-url` and `--bind 0.0.0.0`, and allow that host.
 
