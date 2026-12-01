@@ -15,7 +15,7 @@ import {
 } from "./api";
 import { ROUTE_FAILURES, ROUTING_PROBLEMS, explainFailure } from "./guides";
 import { Outcome } from "./Runs";
-import { Heading, More, Panel, ResultState, Status, Table, useAction } from "./ui";
+import { Breakable, Heading, More, Panel, ResultState, Status, Table, useAction } from "./ui";
 
 const EXAMPLES = [
   "What's the weather in Tokyo right now?",
@@ -148,7 +148,10 @@ function Candidates({ s }: { s: Session }) {
                 <p className="version-summary">
                   {a.tools.map((t) => (
                     <span className="badge tool" key={t}>
-                      <Wrench size={12} /> {t}
+                      <Wrench size={12} />
+                      <span>
+                        <Breakable text={t} />
+                      </span>
                     </span>
                   ))}
                 </p>
@@ -179,6 +182,8 @@ function Candidates({ s }: { s: Session }) {
 
 export function Ask({ session: s }: { session: Session }) {
   const [current, setCurrent] = useState<string | null>(() => new URLSearchParams(location.search).get("route"));
+  // The overview's Ask box opens this page with ?prompt=..., which is sent once on arrival.
+  const [incoming] = useState(() => new URLSearchParams(location.search).get("prompt")?.trim() ?? "");
   const [prompt, setPrompt] = useState(""),
     action = useAction(),
     submission = useRef({ body: "", key: "" }),
@@ -187,9 +192,17 @@ export function Ask({ session: s }: { session: Session }) {
     setCurrent(id);
     history.replaceState(null, "", routeLink(id));
   }
+  useEffect(() => {
+    if (!incoming || !canWrite(s)) return;
+    history.replaceState(null, "", "/ask");
+    send(incoming);
+    // Runs once, for the prompt this page was opened with.
+  }, []);
   function submit(e?: FormEvent) {
     e?.preventDefault();
-    const text = prompt.trim();
+    send(prompt.trim());
+  }
+  function send(text: string) {
     if (!text) return;
     void action.perform(async () => {
       const body = JSON.stringify({ prompt: text });
@@ -209,10 +222,11 @@ export function Ask({ session: s }: { session: Session }) {
   const routes = history_.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <>
-      <Heading title="Ask" />
-      <p className="context-line">
-        Say what you need. The router chooses the agent that fits, starts its run, and the answer appears here.
-      </p>
+      <Heading
+        title="Ask"
+        description="Say what you need. The router chooses the agent that fits, starts its run, and the answer appears
+          here."
+      />
       {canWrite(s) ? (
         <Panel title="Request">
           <form className="editor ask-form" onSubmit={submit}>

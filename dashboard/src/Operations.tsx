@@ -1,9 +1,22 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Activity, ArrowRight, Check, CheckCheck, CircleAlert, ClipboardCheck, Cpu, ListTree, Plus, Timer } from "lucide-react";
+import {
+  Activity,
+  ArrowRight,
+  Check,
+  CheckCheck,
+  CircleAlert,
+  ClipboardCheck,
+  Cpu,
+  ListTree,
+  Plus,
+  Sparkles,
+  Timer,
+} from "lucide-react";
 import {
   canWrite,
   money,
+  navigate,
   number,
   request,
   short,
@@ -134,6 +147,34 @@ function SuccessTile({ s }: { s: Session }) {
   );
 }
 
+function greeting(hour = new Date().getHours()) {
+  return hour < 5 ? "Working late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+}
+
+/** A request typed here opens the Ask page, which sends it to the router. */
+function QuickAsk() {
+  const [text, setText] = useState("");
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (text.trim()) navigate("/ask?prompt=" + encodeURIComponent(text.trim()));
+  }
+  return (
+    <form className="quick-ask" onSubmit={submit} role="search" aria-label="Ask AgentOS">
+      <Sparkles size={18} />
+      <input
+        aria-label="What do you need?"
+        placeholder="Describe what you need, such as: What's the weather in Tokyo right now?"
+        value={text}
+        maxLength={8000}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <button className="primary" disabled={!text.trim()}>
+        Ask
+      </button>
+    </form>
+  );
+}
+
 export function Overview({ session: s }: { session: Session }) {
   const counts = useResource<Counts>(s, "/overview"),
     usage = useResource<Usage>(s, "/usage"),
@@ -144,21 +185,26 @@ export function Overview({ session: s }: { session: Session }) {
   const local = models.data?.items.find((m) => m.provider === "mock");
   return (
     <>
-      <Heading title="Overview">
+      <section className="overview-hero" aria-labelledby="overview-title">
+        <div>
+          <h1 id="overview-title">Overview</h1>
+          <p>
+            {greeting()}. Here is what is happening in <strong>{s.workspace.slug}</strong>, where you are{" "}
+            {/^[aeiou]/i.test(s.workspace.role) ? "an" : "a"} {s.workspace.role}.
+          </p>
+        </div>
         <div className="heading-actions">
+          <a className="refresh" href="/runs">
+            <ListTree size={15} /> Explore runs
+          </a>
           {canWrite(s) && (
             <a className="primary" href="/agents">
               <Plus size={16} /> New agent
             </a>
           )}
-          <a className="refresh" href="/runs">
-            Explore runs
-          </a>
         </div>
-      </Heading>
-      <p className="context-line">
-        Workspace <strong>{s.workspace.slug}</strong> · signed in as {s.workspace.role}
-      </p>
+        {canWrite(s) && <QuickAsk />}
+      </section>
       {c && canWrite(s) && <GettingStarted s={s} total={c.total} />}
       <ResultState query={counts} />
       {c && (
@@ -242,11 +288,15 @@ export function Workers({ session: s }: { session: Session }) {
   const q = usePages<Worker>(s, "/workers");
   return (
     <>
-      <Heading title="Workers" />
-      <p className="context-line">
-        <Activity size={17} /> Workers with tenant activity <span>·</span> Concurrency limit{" "}
-        {s.workspace.concurrency_limit}
-      </p>
+      <Heading
+        title="Workers"
+        description={
+          <>
+            Worker sessions that have run work for this workspace. At most {s.workspace.concurrency_limit} of its runs
+            execute at once.
+          </>
+        }
+      />
       <Panel title="Worker sessions">
         <ResultState query={q} />
         {q.data && (
@@ -302,7 +352,10 @@ export function Analytics({ session: s }: { session: Session }) {
   const max = Math.max(1, ...(d?.days.map((r) => r.runs) ?? []));
   return (
     <>
-      <Heading title="Usage & analytics" />
+      <Heading
+        title="Usage & analytics"
+        description="Spending against the monthly budget, run outcomes, and usage by model, agent and tool."
+      />
       <BudgetPanel s={s} />
       {/* The period scopes everything below it. The budget above always covers the current UTC month. */}
       <div className="filter-row">
