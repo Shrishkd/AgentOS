@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, RefreshCw, X } from "lucide-react";
+import { Check, ClipboardCheck, RefreshCw, X } from "lucide-react";
 import { request, usePages, time, short, type Session } from "./api";
 import { Heading, More, ResultState, Status, Table } from "./ui";
 type Proposal = {
@@ -52,7 +52,10 @@ export default function Approvals({ session }: { session: Session }) {
   );
   return (
     <>
-      <Heading title="Approvals">
+      <Heading
+        title="Approvals"
+        description="Protected tool calls wait here. A decision applies to the exact arguments the agent proposed."
+      >
         <label className="inline-label">
           State
           <select
@@ -144,6 +147,17 @@ export default function Approvals({ session }: { session: Session }) {
               </button>
             )}
           </section>
+          {!selected && (
+            <div className="panel review-placeholder">
+              <ClipboardCheck size={26} />
+              <strong>{rows.length ? "Choose an action to review" : "Nothing to review"}</strong>
+              <p>
+                {rows.length
+                  ? "Its run, the tool version and the exact arguments the agent proposed appear here, with Approve and Reject."
+                  : "When an agent proposes a protected tool call, it waits here for a reviewer."}
+              </p>
+            </div>
+          )}
           {selected && (
             <section className="panel review" aria-label="Review action">
               <h2>Review {selected.tool_name}</h2>
