@@ -213,6 +213,7 @@ services:
       <<: *db
       AGENTOS_DB_USER: postgres
       AGENTOS_DB_PASSWORD_FILE: /secrets/admin/password
+      AGENTOS_LOCAL_TOKEN_MINUTES: ${AGENTOS_LOCAL_TOKEN_MINUTES:-30}
     volumes:
       - admin-secret:/secrets/admin:ro
       - issuer-public:/keys/public
