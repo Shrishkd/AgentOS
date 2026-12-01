@@ -36,11 +36,14 @@ def calls_per_turn(limits: dict) -> int:
     return limits.get("max_tool_calls_per_turn", 1)
 
 
-def allocation(limits, prompt, used_tokens, spent, prices, cap, allowance: Decimal | None = None):
-    """Output tokens one call may request. A run's cost limit and a blocking workspace budget each cap
-    the call's worst-case cost, so both need a price for the model."""
+def budgeted(limits, prompt, used_tokens, spent, prices, cap, allowance: Decimal | None = None):
+    """Output tokens one call may request, and the failure code of the limit that set that number, or
+    None when the output cap did. A run's cost limit and a blocking workspace budget each cap the call's
+    worst-case cost, so both need a price for the model."""
     remaining = limits["max_tokens"] - used_tokens - prompt
-    output = min(cap, remaining)
+    output, limiter = cap, None
+    if remaining < cap:
+        output, limiter = remaining, "token_budget_exhausted"
     if output < 1:
         raise ModelFailure("token_budget_exhausted")
     funds = []
@@ -55,10 +58,17 @@ def allocation(limits, prompt, used_tokens, spent, prices, cap, allowance: Decim
         if money < 0:
             raise ModelFailure(code)
         if prices.output:
-            output = min(output, int(money * 1_000_000 / prices.output))
+            affordable = int(money * 1_000_000 / prices.output)
+            if affordable < output:
+                output, limiter = affordable, code
             if output < 1:
                 raise ModelFailure(code)
-    return output
+    return output, limiter
+
+
+def allocation(limits, prompt, used_tokens, spent, prices, cap, allowance: Decimal | None = None) -> int:
+    """Output tokens one call may request."""
+    return budgeted(limits, prompt, used_tokens, spent, prices, cap, allowance)[0]
 
 
 async def step(db, claim, ordinal, kind, request, tool=None):
@@ -175,8 +185,8 @@ class ModelEngine:
             raise ModelFailure(prior["error_code"] or "provider_retries_exhausted")
         # A blocking workspace budget limits what this call may reserve, together with every call in flight.
         allowance = None if claim.spec.provider in budgets.FREE_PROVIDERS else await budgets.allowance(db, claim.tenant)
-        cap = allocation(claim.spec.limits, prompt, totals["tokens"], totals["cost"], prices, self.output_cap,
-                         allowance)
+        cap, limiter = budgeted(claim.spec.limits, prompt, totals["tokens"], totals["cost"], prices,
+                                self.output_cap, allowance)
         invocation = await db.scalar(text("""INSERT INTO usage_records(tenant_id,run_id,step_id,invocation,
             provider,model,reserved_input,reserved_output,input_rate,output_rate,reserved_cost)
             VALUES (:tenant,:run,:step,:number,:provider,:model,:prompt,:cap,:ir,:orate,:cost) RETURNING id"""),
@@ -184,7 +194,7 @@ class ModelEngine:
              "provider": claim.spec.provider, "model": claim.spec.model, "prompt": prompt, "cap": cap,
              "ir": prices.input if prices else None, "orate": prices.output if prices else None,
              "cost": prices.cost(prompt, cap) if prices else None})
-        return invocation, number, cap
+        return invocation, number, cap, limiter
 
     async def model_step(self, claim, ordinal, messages):
         spec = claim.spec
@@ -199,7 +209,7 @@ class ModelEngine:
             messages, tools = row["request"]["messages"], row["request"]["tools"]
             # UTF-8 bytes plus framing allowance conservatively estimate the prompt.
             prompt = len(compact([messages, tools]).encode()) + 128
-            invocation, number, cap = await self.reserve(db, claim, row["id"], prompt, prices)
+            invocation, number, cap, limiter = await self.reserve(db, claim, row["id"], prompt, prices)
             remaining = await db.scalar(text("""SELECT extract(epoch FROM
                 (CAST(:deadline AS timestamptz)-clock_timestamp()))"""), {"deadline": spec.deadline})
             deadline = monotonic() + float(remaining)
@@ -221,7 +231,9 @@ class ModelEngine:
         except TimeoutError:
             error = ModelFailure("deadline_elapsed")
         except ModelFailure as exc:
-            error = exc
+            # An answer cut short by a smaller allowance than the output cap reports the limit that set it,
+            # such as the workspace budget, instead of the output cap.
+            error = ModelFailure(limiter) if exc.code == "output_limit_exceeded" and limiter else exc
         span = trace.get_current_span()
         span.set_attribute("invocation", number)
         if error:

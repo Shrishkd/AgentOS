@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from agentos.budgets import alert_data, amount, event, reached
 from agentos.budgets_api import BudgetInput
-from agentos.model_engine import allocation
+from agentos.model_engine import allocation, budgeted
 from agentos.providers import ModelFailure, Prices
 from agentos.webhooks import BUDGET_EVENTS, EVENTS
 
@@ -77,3 +77,16 @@ def test_budget_input_is_checked_and_normalized():
                   {"monthly_limit_usd": 5, "enforcement": "stop"}, {"monthly_limit_usd": 5, "period": "week"}):
         with pytest.raises(ValidationError):
             BudgetInput.model_validate(wrong)
+
+
+def test_the_limit_that_shortened_a_call_is_named():
+    prices = Prices(Decimal("1"), Decimal("4"))
+    limits = {"max_tokens": 1000}
+    # The output cap itself is no failure of a limit: a reply that reaches it is simply too long.
+    assert budgeted(limits, 100, 0, 0, prices, 512) == (512, None)
+    # A smaller allowance names its limit, so an answer cut short reports the budget instead of the cap.
+    assert budgeted(limits, 100, 0, 0, prices, 512, Decimal("0.0002")) == (25, "workspace_budget_exhausted")
+    assert budgeted({**limits, "max_cost_usd": "0.0002"}, 100, 0, 0, prices, 512, Decimal("5")) == (
+        25, "cost_budget_exhausted")
+    assert budgeted(limits, 100, 600, 0, prices, 512) == (300, "token_budget_exhausted")
+    assert budgeted(limits, 100, 388, 0, prices, 512) == (512, None)
