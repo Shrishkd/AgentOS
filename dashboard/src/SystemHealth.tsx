@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import * as Toggle from "@radix-ui/react-toggle";
 import { Activity, AudioLines, Cable, Check, CircleHelp, Database, Layers3, Pause, Play, RefreshCw, Server, TriangleAlert } from "lucide-react";
 import { loadHealth, type Service, type Status } from "./health";
+import { Heading } from "./ui";
 
 const services = [
   { key: "api", name: "Control plane", detail: "FastAPI process liveness", icon: Server },
@@ -27,25 +28,24 @@ export default function SystemHealth() {
   function statusOf(key: Service) { return data?.[key]; }
 
   return <>
-        <div className="heading flex flex-wrap items-center justify-between gap-4">
-          <h1>System health</h1>
+        <Heading title="System health" description="Live checks of the services behind this dashboard.">
           <button className="refresh" disabled={isFetching} onClick={() => void refetch()}>
             <RefreshCw size={16} className={isFetching ? "spin" : ""} /> Refresh
           </button>
-        </div>
+        </Heading>
         <div role="status" className={`summary ${!data ? "" : healthy === services.length ? "good" : "warn"}`}>
           <span className="summary-icon"><BannerIcon size={24} /></span>
           <div><h2>{overall}</h2><p>{data ? `${healthy} of ${services.length} services passed their health checks.` : "Waiting for the first health check."}</p></div>
         </div>
         <section className="panel" aria-labelledby="services-title">
-          <div className="panel-head flex items-center justify-between gap-3">
+          <div className="panel-head">
             <h2 id="services-title">Services</h2>
             <Toggle.Root className="auto" pressed={automatic} onPressedChange={setAutomatic} aria-label="Auto-refresh every 10 seconds">
               {automatic ? <Pause size={14} /> : <Play size={14} />}
               {automatic ? "Auto-refresh on" : "Auto-refresh off"}
             </Toggle.Root>
           </div>
-          <ul>{services.map(({key, name, detail, icon: Icon}) => {
+          <ul className="services">{services.map(({key, name, detail, icon: Icon}) => {
             const status = statusOf(key);
             return <li key={key}>
               <span className="service-icon"><Icon size={19} /></span>
@@ -57,6 +57,6 @@ export default function SystemHealth() {
             </li>;
           })}</ul>
         </section>
-        <footer><AudioLines size={16} /> {dataUpdatedAt ? `Last checked at ${new Date(dataUpdatedAt).toLocaleTimeString()}` : "Checking now"}<span>·</span>{automatic ? "Every 10 seconds" : "Automatic checks paused"}</footer>
+        <footer className="health-footer"><AudioLines size={16} /> {dataUpdatedAt ? `Last checked at ${new Date(dataUpdatedAt).toLocaleTimeString()}` : "Checking now"}<span>·</span>{automatic ? "Every 10 seconds" : "Automatic checks paused"}</footer>
   </>;
 }

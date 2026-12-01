@@ -557,7 +557,11 @@ function Intro() {
 export function Webhooks({ session: s }: { session: Session }) {
   return (
     <>
-      <Heading title="Webhooks" />
+      <Heading
+        title="Webhooks"
+        description="Signed HTTP notifications to your own systems when runs finish, wait for approval or reach a budget
+          threshold."
+      />
       {isAdmin(s) ? (
         <WebhookList s={s} />
       ) : (
