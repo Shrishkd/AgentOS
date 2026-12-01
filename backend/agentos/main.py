@@ -29,6 +29,7 @@ from .secrets_api import router as secrets
 from .mcp_api import router as mcp
 from .webhooks_api import router as webhooks
 from .budgets_api import router as budgets
+from .schedules_api import router as schedules
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(mcp)
     app.include_router(webhooks)
     app.include_router(budgets)
+    app.include_router(schedules)
     app.include_router(observability)
     app.include_router(workspace)
 
