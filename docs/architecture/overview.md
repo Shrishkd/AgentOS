@@ -23,7 +23,7 @@ flowchart LR
     Workers --> Telemetry
 ```
 
-The API and background processes share one Python domain package. The publisher, timer loop and workers have separate process lifetimes. The diagram shows logical calls, including calls within a process. The dashboard reads tenant-scoped API projections and follows the durable event cursor. [Component ownership](component-design.md) · [Deployment topology](deployment.md)
+The API and background processes share one Python domain package. The publisher, timer loop and workers have separate process lifetimes. Besides runs, workers fire due schedules, deliver webhooks and route requests written in plain language to an agent, because only workers hold the model's credentials. [Routing](../operations/routing.md) The diagram shows logical calls, including calls within a process. The dashboard reads tenant-scoped API projections and follows the durable event cursor. [Component ownership](component-design.md) · [Deployment topology](deployment.md)
 
 ## Invariants
 

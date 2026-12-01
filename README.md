@@ -15,7 +15,9 @@ docker compose up -d --build --wait
 python scripts/demo.py
 ```
 
-Open the [dashboard](http://127.0.0.1:8080) and enter the tenant ID and token printed by the demo. Local tokens last 30 minutes by default. For an eight-hour token, set `AGENTOS_LOCAL_TOKEN_MINUTES=480` in the root `.env` before issuing it. It creates sample agents, installs tools, submits runs, and adds a weekday schedule. For a first walkthrough, open **Approvals**, inspect the proposed tool arguments, approve the demo request, and follow the corresponding run in **Runs**. To renew your token, run `python scripts/demo.py token`. The [interactive API reference](http://127.0.0.1:8080/docs) runs on the same port.
+The demo creates sample agents, installs tools, submits runs, and adds a weekday schedule. Open the [dashboard](http://127.0.0.1:8080) and enter the tenant ID and token it printed. For a first walkthrough, open **Approvals**, inspect the proposed tool arguments, approve the demo request, and follow the corresponding run in **Runs**. With a [real model](docs/operations/model-runtime.md) configured, open **Ask** and type a request such as "What's the weather in Tokyo right now?": the router chooses the agent that fits, and its answer appears on the same page. The [interactive API reference](http://127.0.0.1:8080/docs) runs on the same port.
+
+Local tokens last 30 minutes by default. For eight-hour tokens, set `AGENTOS_LOCAL_TOKEN_MINUTES=480` in the root `.env`. The setting applies to tokens issued afterwards, so run `python scripts/demo.py token` for a new one.
 
 **Optional CLI.** Install it from the repository root. Replace `TENANT_ID` with the ID printed above, then paste the token at the login prompt.
 
@@ -23,6 +25,7 @@ Open the [dashboard](http://127.0.0.1:8080) and enter the tenant ID and token pr
 python -m pip install ./cli
 agentos login --url http://127.0.0.1:8080 --tenant TENANT_ID
 agentos run "Demo receipt" --text "Hello"
+agentos ask "What's the weather in Tokyo right now?"   # with a real model
 agentos schedules list
 ```
 
@@ -31,7 +34,7 @@ Run `docker compose down` to stop the local stack while retaining its data and c
 ## How a run works
 
 1. **Publish a version.** Choose a provider and model, grant specific tool versions, and set limits for steps, tokens, time, and optionally cost. Editing an agent later leaves previously submitted runs pinned to their published versions.
-2. **Submit or schedule.** The API accepts a tenant-scoped request with an idempotency key. PostgreSQL records the run and the intent to dispatch it together. Cron schedules support named time zones, a pinned version or the latest published version, and a history of each scheduled occurrence.
+2. **Submit, ask, or schedule.** The API accepts a tenant-scoped request with an idempotency key. PostgreSQL records the run and the intent to dispatch it together. You can also describe what you need in plain language: a worker's model chooses the published agent that fits and starts an ordinary run of it. Cron schedules support named time zones, a pinned version or the latest published version, and a history of each scheduled occurrence.
 3. **Claim and execute.** A publisher reads pending dispatch records and sends wakeups through NATS JetStream. A worker claims eligible work in PostgreSQL under a lease, calls the model and granted tools, and checkpoints progress. A replacement worker can recover committed progress after a lease expires.
 4. **Review and observe.** A protected tool call waits for a decision on its exact arguments. Operators can also pause a run at a step boundary, resume it, or follow its ordered events. Signed webhooks report outcomes, approval waits, and budget thresholds to other systems.
 
@@ -78,7 +81,7 @@ Open [Grafana](http://127.0.0.1:3000) for execution metrics or [Jaeger](http://1
 
 | To learn more | Guides |
 | --- | --- |
-| Build and automate workflows | [API contract](docs/api.md) · [CLI](docs/operations/cli.md) · [Schedules](docs/operations/schedules.md) · [Webhooks](docs/operations/webhooks.md) |
+| Build and automate workflows | [API contract](docs/api.md) · [CLI](docs/operations/cli.md) · [Ask in plain language](docs/operations/routing.md) · [Schedules](docs/operations/schedules.md) · [Webhooks](docs/operations/webhooks.md) |
 | Connect external services | [HTTP tools and secrets](docs/operations/http-tools.md) · [MCP servers](docs/operations/mcp-servers.md) |
 | Understand execution guarantees | [Run lifecycle](docs/architecture/execution-lifecycle.md) · [Database design](docs/architecture/database-design.md) · [Crash recovery](docs/architecture/crash-recovery.md) |
 | Test, deploy, and troubleshoot | [Local development](docs/operations/local-development.md) · [Observability](docs/operations/observability.md) · [Production and recovery](docs/operations/production.md) · [Benchmark results](benchmarks/results.md) |
