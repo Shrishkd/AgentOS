@@ -4,12 +4,12 @@ from fastapi import APIRouter
 from sqlalchemy import text
 
 from .access import Access, TenantAccess
-from .contracts import Agent, AgentInput, Page, Version, VersionInput
+from .contracts import Agent, AgentInput, AgentUpdate, Page, Version, VersionInput
 from .domain import DomainError
 from .queries import Cursor, Limit, one, page
 
 router = APIRouter(prefix="/v1/tenants/{tenant_id}/agents", tags=["Agent registry"])
-AGENTS = "SELECT t.id,t.name,t.description,t.created_at FROM agents t WHERE t.tenant_id=:tenant"
+AGENTS = "SELECT t.id,t.name,t.description,t.routable,t.created_at FROM agents t WHERE t.tenant_id=:tenant"
 VERSIONS = """SELECT t.id,t.agent_id,t.number,t.state,t.instructions,t.provider,t.model,t.limits,t.created_at,
     ARRAY(SELECT g.tool_version_id FROM version_tools g WHERE g.agent_version_id=t.id ORDER BY g.tool_version_id)
     AS tool_version_ids FROM agent_versions t WHERE t.tenant_id=:tenant AND t.agent_id=:agent"""
@@ -18,9 +18,9 @@ VERSIONS = """SELECT t.id,t.agent_id,t.number,t.state,t.instructions,t.provider,
 @router.post("", response_model=Agent, status_code=201)
 async def create_agent(body: AgentInput, access: Access):
     access.require_developer()
-    result = await access.db.execute(text("""INSERT INTO agents (tenant_id,name,description)
-        VALUES (:tenant,:name,:description) ON CONFLICT (tenant_id,name) DO NOTHING
-        RETURNING id,name,description,created_at"""), {"tenant": access.tenant, **body.model_dump()})
+    result = await access.db.execute(text("""INSERT INTO agents (tenant_id,name,description,routable)
+        VALUES (:tenant,:name,:description,:routable) ON CONFLICT (tenant_id,name) DO NOTHING
+        RETURNING id,name,description,routable,created_at"""), {"tenant": access.tenant, **body.model_dump()})
     row = result.mappings().one_or_none()
     if row is None:
         raise DomainError(409, "agent_name_conflict", "An agent with this name already exists.")
@@ -36,6 +36,19 @@ async def list_agents(access: Access, limit: Limit = 50, cursor: Cursor = None):
 @router.get("/{agent_id}", response_model=Agent)
 async def get_agent(agent_id: UUID, access: Access):
     return await one(access, AGENTS + " AND t.id=:id", id=agent_id)
+
+
+@router.patch("/{agent_id}", response_model=Agent)
+async def update_agent(agent_id: UUID, body: AgentUpdate, access: Access):
+    """Change the description the router reads, or whether the router may choose the agent. A version
+    pins everything a run uses, so nothing else about an agent changes after it is created."""
+    access.require_developer()
+    changes = body.model_dump(exclude_none=True)
+    row = await one(access, f"""UPDATE agents t SET {",".join(f"{name}=:{name}" for name in changes)},
+        updated_at=clock_timestamp() WHERE t.tenant_id=:tenant AND t.id=:id
+        RETURNING t.id,t.name,t.description,t.routable,t.created_at""", id=agent_id, **changes)
+    await access.audit("agent.updated", agent_id)
+    return row
 
 
 @router.post("/{agent_id}/versions", response_model=Version, status_code=201)

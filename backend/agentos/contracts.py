@@ -35,6 +35,20 @@ class InputModel(BaseModel):
 class AgentInput(InputModel):
     name: Name
     description: str = Field(default="", max_length=4096)
+    # Whether the router may choose this agent for requests written in plain language.
+    routable: bool = True
+
+
+class AgentUpdate(InputModel):
+    """Change what the router reads about an agent, or whether it may choose it at all."""
+    description: str | None = Field(default=None, max_length=4096)
+    routable: bool | None = None
+
+    @model_validator(mode="after")
+    def not_empty(self):
+        if self.description is None and self.routable is None:
+            raise ValueError("Give a description, routable, or both")
+        return self
 
 
 class Limits(InputModel):
@@ -82,6 +96,7 @@ class Agent(BaseModel):
     id: UUID
     name: str
     description: str
+    routable: bool = True
     created_at: datetime
 
 
@@ -113,6 +128,8 @@ class Run(BaseModel):
     # Set when a schedule started the run. Both are null for other runs and once the schedule is deleted.
     schedule_id: UUID | None = None
     schedule_name: str | None = None
+    # Set when the router chose this run's agent for a request in plain language.
+    route_id: UUID | None = None
 
 
 T = TypeVar("T")

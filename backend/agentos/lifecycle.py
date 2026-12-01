@@ -20,7 +20,9 @@ AGENT = """(SELECT v.agent_id FROM agent_versions v WHERE v.id={run}.agent_versi
     (SELECT a.name FROM agent_versions v JOIN agents a ON a.id=v.agent_id
      WHERE v.id={run}.agent_version_id) AS agent_name"""
 SCHEDULE = "(SELECT s.name FROM schedules s WHERE s.id={run}.schedule_id) AS schedule_name"
-RUN_VIEW = RUNS.replace(" FROM runs t ", "," + AGENT.format(run="t") + "," + SCHEDULE.format(run="t") + " FROM runs t ", 1)
+ROUTE = "(SELECT r.id FROM routes r WHERE r.run_id={run}.id) AS route_id"
+RUN_VIEW = RUNS.replace(" FROM runs t ", "," + AGENT.format(run="t") + "," + SCHEDULE.format(run="t") + ","
+                        + ROUTE.format(run="t") + " FROM runs t ", 1)
 # A single statement creates the initial state, ordered history and wakeup. Returning through the CTE
 # avoids reading the new row with an older snapshot. A deadline already past ends the run at once.
 CREATE_RUN = """WITH admitted AS (
