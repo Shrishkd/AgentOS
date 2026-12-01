@@ -29,7 +29,7 @@ export function Runs({ session: s }: { session: Session }) {
   const q = usePages<Run>(s, "/runs?" + params);
   return (
     <>
-      <Heading title="Runs" />
+      <Heading title="Runs" description="Every execution in this workspace, newest first. Open one for its timeline." />
       <div className="filters">
         <form
           onSubmit={(e) => {

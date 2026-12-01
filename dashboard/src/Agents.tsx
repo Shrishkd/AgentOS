@@ -19,7 +19,7 @@ import {
   type Version,
 } from "./api";
 import { PROVIDERS, ROUTING_PROBLEMS, inputExamples, type Provider } from "./guides";
-import { Heading, More, Panel, ResultState, Status, Table, useAction } from "./ui";
+import { Breakable, Heading, More, Panel, ResultState, Status, Table, useAction } from "./ui";
 
 export function Agents({ session: s }: { session: Session }) {
   const q = usePages<Agent>(s, "/agents"),
@@ -40,7 +40,11 @@ export function Agents({ session: s }: { session: Session }) {
   const agents = q.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <>
-      <Heading title="Agents">
+      <Heading
+        title="Agents"
+        description="An agent is a name and a purpose. Its versions pin the instructions, model, limits and tools a run
+          uses; publish one to run it."
+      >
         {canWrite(s) && (
           <button className="primary" onClick={() => setCreating(!creating)}>
             <Plus size={16} />
@@ -129,7 +133,10 @@ function ToolChoice({ tool }: { tool: Tool }) {
       <input type="checkbox" name="tools" value={tool.id} />
       <span>
         <strong>
-          {tool.name} <small>v{tool.version}</small>
+          <span>
+            <Breakable text={tool.name} />
+          </span>{" "}
+          <small>v{tool.version}</small>
           {d?.http && (
             <em className="badge tool" title={d.http.url}>
               <Globe size={12} /> {d.http.method}
@@ -377,7 +384,10 @@ function VersionCard({
         {perTurn > 1 && <span className="badge">up to {perTurn} tool calls per turn</span>}
         {granted.map((name) => (
           <span className="badge tool" key={name}>
-            <Wrench size={12} /> {name}
+            <Wrench size={12} />
+            <span>
+              <Breakable text={name} />
+            </span>
           </span>
         ))}
       </p>
