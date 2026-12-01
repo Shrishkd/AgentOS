@@ -3,7 +3,7 @@ import { CircleAlert, Plug, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { request, time, usePages, type McpServer, type Session, type Tool } from "./api";
 import { AuthFields, authBody, authDraft, authLabel } from "./AuthFields";
 import { explainFailure } from "./guides";
-import { More, Panel, ResultState, Table, useAction } from "./ui";
+import { Breakable, More, Panel, ResultState, Table, useAction } from "./ui";
 
 const DISCOVERING = ["requested", "syncing"];
 const summary = (text: string) => (text.length > 160 ? text.slice(0, 157).trimEnd() + "…" : text);
@@ -184,7 +184,9 @@ function ToolPicker({
                 </span>
               ) : added ? (
                 <span className="badge tool">
-                  Added as {added.name} v{added.version}
+                  <span>
+                    Added as <Breakable text={added.name} /> v{added.version}
+                  </span>
                 </span>
               ) : (
                 "Not added"
@@ -345,6 +347,7 @@ export function McpServers({
   };
   return (
     <Panel
+      id="mcp-servers"
       title="MCP servers"
       action={
         admin &&

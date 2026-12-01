@@ -456,6 +456,7 @@ export function HttpTools({
   const groups = [...byName.values()].map((v) => v.sort((a, b) => b.version - a.version));
   return (
     <Panel
+      id="http-tools"
       title="Workspace HTTP tools"
       action={
         admin &&

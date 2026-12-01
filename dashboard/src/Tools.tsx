@@ -1,4 +1,4 @@
-import { Clock, Download, Wrench } from "lucide-react";
+import { Boxes, Clock, Download, Globe, KeyRound, Plug, Wrench } from "lucide-react";
 import {
   isAdmin,
   isHttpTool,
@@ -14,7 +14,14 @@ import {
 import { HttpTools, Parameters, RiskBadge } from "./HttpTools";
 import { McpServers } from "./McpServers";
 import { WorkspaceSecrets } from "./Secrets";
-import { Heading, More, Panel, ResultState, useAction } from "./ui";
+import { Breakable, Heading, More, Panel, ResultState, useAction } from "./ui";
+
+const SECTIONS = [
+  { id: "tool-catalog", label: "Built-in tools", icon: Boxes },
+  { id: "http-tools", label: "HTTP tools", icon: Globe },
+  { id: "mcp-servers", label: "MCP servers", icon: Plug },
+  { id: "workspace-secrets", label: "Secrets", icon: KeyRound },
+];
 
 function ToolCard({
   tool,
@@ -44,16 +51,7 @@ function ToolCard({
           <Wrench size={18} />
         </span>
         <h3 id={"tool-" + tool.name}>
-          {tool.name.split("_").map((part, i) => (
-            <span key={i}>
-              {i > 0 && (
-                <>
-                  _<wbr />
-                </>
-              )}
-              {part}
-            </span>
-          ))}
+          <Breakable text={tool.name} />
         </h3>
         <span className={"state state-" + state.replace(" ", "_")}>{state}</span>
       </div>
@@ -119,12 +117,23 @@ export function Tools({ session: s }: { session: Session }) {
   };
   return (
     <>
-      <Heading title="Tools" />
-      <p className="context-line">
-        Built-in tools ship with AgentOS; install one to use it in this workspace. HTTP tools call a web service you
-        describe, and MCP servers bring their own tools. Grant any of them to an agent version: the model sees only
-        granted tools and chooses which to call at each step.
-      </p>
+      <Heading
+        title="Tools"
+        description="Built-in tools ship with AgentOS; install one to use it in this workspace. HTTP tools call a web
+          service you describe, and MCP servers bring their own tools. Grant any of them to an agent version: the
+          model sees only granted tools and chooses which to call at each step."
+      />
+      <div className="section-jump" role="group" aria-label="Jump to a section">
+        {SECTIONS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          >
+            <Icon size={14} /> {label}
+          </button>
+        ))}
+      </div>
       {!admin && (
         <p className="hint notice">
           Only tenant administrators can install, define, enable or disable tools, and set secrets.
@@ -133,7 +142,7 @@ export function Tools({ session: s }: { session: Session }) {
       <ResultState query={catalog} />
       <ResultState query={registry} />
       {catalog.data && registry.data && (
-        <Panel title="Tool catalog">
+        <Panel title="Tool catalog" id="tool-catalog">
           <div className="tool-cards">
             {catalog.data.map((tool) => (
               <ToolCard

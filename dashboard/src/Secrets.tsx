@@ -122,6 +122,7 @@ export function WorkspaceSecrets({ s, admin }: { s: Session; admin: boolean }) {
   const refresh = () => void secrets.refetch();
   return (
     <Panel
+      id="workspace-secrets"
       title="Workspace secrets"
       action={
         admin &&
