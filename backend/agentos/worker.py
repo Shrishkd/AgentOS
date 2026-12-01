@@ -14,6 +14,7 @@ from .runtime import CONSUMER, STREAM, log_error, pause, serve
 from .scheduler import Claim, ClaimOutcome, LeaseLost, RetryScheduled, RunInterrupted, Scheduler
 from .mcp_sync import discovery_loop
 from .webhook_sender import delivery_loop
+from .routing import Router, routing_loop
 from .model_engine import ModelEngine
 from .telemetry import execution_span, failed, set_outcome
 from .providers import ChatAdapter, MockAdapter, ModelFailure, Prices
@@ -137,16 +138,22 @@ async def worker_loop(cfg, engine, nc, stop):
             if cfg.model_input_usd_per_million is not None:
                 prices = Prices(cfg.model_input_usd_per_million, cfg.model_output_usd_per_million)
         models = ModelEngine(scheduler, adapters, prices, cfg.model_output_cap, cfg.secrets_private_key_file)
-        await run_slots(cfg, nc, stop, scheduler, models)
+        # Without a remote model the router matches words, so requests still reach an agent.
+        router = Router(adapters.get("openai-compatible"), cfg.remote_model, prices, cfg.model_output_cap,
+                        cfg.model_timeout_seconds)
+        await run_slots(cfg, nc, stop, scheduler, models, router)
 
 
-async def run_slots(cfg, nc, stop, scheduler, models):
+async def run_slots(cfg, nc, stop, scheduler, models, router=None):
     worker = uuid4()
     await scheduler.register(worker, cfg.worker_capacity)
     tasks = [asyncio.create_task(slot(nc, scheduler, worker, stop, models)) for _ in range(cfg.worker_capacity)]
-    # MCP discovery and webhook delivery run beside the slots, so a slow server never delays heartbeats or runs.
+    # MCP discovery, webhook delivery and routing run beside the slots, so a slow server never delays
+    # heartbeats or runs.
     background = [asyncio.create_task(discovery_loop(scheduler.engine, cfg.secrets_private_key_file, stop)),
                   asyncio.create_task(delivery_loop(scheduler.engine, cfg.secrets_private_key_file, stop))]
+    if router is not None:
+        background.append(asyncio.create_task(routing_loop(scheduler.engine, router, stop)))
     next_cleanup = monotonic() + 60
     try:
         while not stop.is_set():
