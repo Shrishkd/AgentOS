@@ -14,6 +14,11 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await expect(page.getByText("No runs match this view.")).toBeVisible();
   await expect(page.getByRole("region", { name: "Getting started" })).toContainText("Install a tool");
   const nav = page.getByRole("navigation", { name: "Workspace" });
+  // Below 960px the navigation is a drawer that the top bar's menu button opens.
+  const openNav = async () => {
+    const menu = page.getByRole("button", { name: "Open navigation" });
+    if (await menu.isVisible()) await menu.click();
+  };
   await nav.getByRole("link", { name: "Agents", exact: true }).click();
   await page.getByRole("button", { name: "Create agent" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Workspace smoke agent");
@@ -111,7 +116,10 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
   await page.getByLabel("Workspace theme").selectOption("dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.setViewportSize({ width: 375, height: 812 });
+  await expect(nav).toBeHidden();
+  await openNav();
   await nav.getByRole("link", { name: "Overview" }).click();
+  await expect(nav).toBeHidden();
   await expect(page.getByRole("link", { name: id.slice(0, 8) })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.route("**/v1/tenants/*/overview", (r) =>
@@ -121,7 +129,9 @@ test("configure an agent, execute it and inspect real tenant data", async ({ pag
       body: '{"error":{"message":"Overview temporarily unavailable."}}',
     }),
   );
+  await openNav();
   await nav.getByRole("link", { name: "Settings" }).click();
+  await openNav();
   await nav.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByRole("alert")).toContainText("Overview temporarily unavailable.");
   await page.unroute("**/v1/tenants/*/overview");
