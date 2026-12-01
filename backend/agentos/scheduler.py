@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from .access import RunContext
-from .domain import State, TERMINAL
+from .domain import EXECUTING, State, TERMINAL
 from .lifecycle import transition
 
 EXPIRY = "clock_timestamp()+make_interval(secs => :seconds)"
@@ -164,7 +164,8 @@ class Scheduler:
     async def renew(self, claim: Claim) -> bool:
         async with self.engine.begin() as db:
             row, params = await self._locked(db, claim)
-            if row["status"] != State.RUNNING or row["due"]:
+            # A requested pause waits for a step boundary, so the lease stays alive until then.
+            if row["status"] not in EXECUTING or row["due"]:
                 await self._finish(db, claim, row, params, None)
                 return False
             renewed = await db.scalar(text(f"""UPDATE worker_leases SET renewed_at=clock_timestamp(),expires_at={EXPIRY}
@@ -184,27 +185,40 @@ class Scheduler:
             await self._finish(db, claim, row, params, None, code)
 
     @asynccontextmanager
-    async def progress(self, claim: Claim, retry_delay: float | None = None, *, retry_outcome="provider_retry"):
-        """A short fenced transaction. No provider I/O is allowed while it is open."""
+    async def progress(self, claim: Claim, retry_delay: float | None = None, *, retry_outcome="provider_retry",
+                       boundary: bool = False):
+        """A short fenced transaction. No provider I/O is allowed while it is open.
+
+        boundary marks the transaction that begins a step, before anything is reserved or sent. A
+        requested pause takes effect there: the run is parked and its slot released. Elsewhere the
+        current step finishes first."""
         async with self.engine.begin() as db:
             row, params = await self._locked(db, claim)
-            if row["status"] != State.RUNNING or row["due"]:
+            if row["status"] not in EXECUTING or row["due"]:
                 raise RunInterrupted()
-            try:
-                yield db
-            except ApprovalNeeded:
-                state = await transition(RunContext(db, claim.tenant), claim.run, State.RUNNING,
-                                         State.WAITING_FOR_APPROVAL, row["revision"])
+            current = State(row["status"])
+            if boundary and current == State.PAUSE_REQUESTED:
+                state = await transition(RunContext(db, claim.tenant), claim.run, current, State.PAUSED,
+                                         row["revision"])
                 await self._close_attempt(db, params, state["status"])
                 await self._release(db, params)
             else:
-                await self._end_progress(db, claim, row, params, retry_delay, retry_outcome)
-                return
-        raise RetryScheduled()  # The waiting state is durable before the execution loop exits.
+                try:
+                    yield db
+                except ApprovalNeeded:
+                    state = await transition(RunContext(db, claim.tenant), claim.run, current,
+                                             State.WAITING_FOR_APPROVAL, row["revision"])
+                    await self._close_attempt(db, params, state["status"])
+                    await self._release(db, params)
+                else:
+                    await self._end_progress(db, claim, row, params, retry_delay, retry_outcome)
+                    return
+        raise RetryScheduled()  # The parked state is durable before the execution loop exits.
 
     async def _end_progress(self, db, claim, row, params, retry_delay, retry_outcome):
         if retry_delay is not None:
-            outcome = await self._wait(db, claim.tenant, claim.run, row["revision"], retry_delay)
+            outcome = await self._wait(db, claim.tenant, claim.run, State(row["status"]), row["revision"],
+                                       retry_delay)
             await self._close_attempt(db, params, retry_outcome if outcome == State.RETRY_WAIT else outcome)
             await self._release(db, params)
             return
@@ -255,8 +269,10 @@ class Scheduler:
             WHERE run_id=:run AND number=:generation AND ended_at IS NULL"""), {**params, "outcome": outcome})
 
     @staticmethod
-    async def _wait(db, tenant, run, revision, delay):
-        result = await transition(RunContext(db, tenant), run, State.RUNNING, State.RETRY_WAIT, revision)
+    async def _wait(db, tenant, run, current, revision, delay):
+        """Park a run until its retry time. A run asked to pause is paused instead, and retries on resume."""
+        target = State.PAUSED if current == State.PAUSE_REQUESTED else State.RETRY_WAIT
+        result = await transition(RunContext(db, tenant), run, current, target, revision)
         if result["status"] == State.RETRY_WAIT:
             await db.execute(text("""UPDATE runs SET retry_at=least(deadline_at,
                 clock_timestamp()+make_interval(secs => :delay)) WHERE id=:run"""), {"run": run, "delay": delay})
@@ -268,7 +284,7 @@ class Scheduler:
             row = (await db.execute(text("""SELECT id,tenant_id,status,revision,
                 deadline_at<=clock_timestamp() AS due FROM runs
                 WHERE (status='RETRY_WAIT' AND retry_at<=clock_timestamp()) OR
-                (status IN ('QUEUED','RETRY_WAIT','WAITING_FOR_APPROVAL') AND deadline_at<=clock_timestamp()) OR
+                (status IN ('QUEUED','RETRY_WAIT','WAITING_FOR_APPROVAL','PAUSED') AND deadline_at<=clock_timestamp()) OR
                 (status='WAITING_FOR_APPROVAL' AND EXISTS (SELECT FROM approvals a WHERE a.run_id=runs.id
                     AND a.status='pending' AND a.expires_at<=clock_timestamp()))
                 ORDER BY least(retry_at,deadline_at),id LIMIT 1 FOR UPDATE SKIP LOCKED"""))).mappings().one_or_none()
@@ -306,7 +322,7 @@ class Scheduler:
             elif crashes >= 3:
                 target = State.FAILED
             else:
-                await self._wait(db, row["tenant_id"], row["id"], row["revision"], 2 ** (crashes-1))
+                await self._wait(db, row["tenant_id"], row["id"], current, row["revision"], 2 ** (crashes-1))
                 return True
             result = await transition(ctx, row["id"], current, target, row["revision"])
             if result["status"] == State.FAILED:

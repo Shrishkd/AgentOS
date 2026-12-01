@@ -91,7 +91,7 @@ class ModelEngine:
         self.secret_key_file = secret_key_file
 
     async def run(self, claim: Claim) -> dict:
-        async with self.scheduler.progress(claim) as db:
+        async with self.scheduler.progress(claim, boundary=True) as db:
             cursor = await checkpoints.restore(db, claim)
         while not isinstance(cursor.action, Final):
             if cursor.action is None:
@@ -112,7 +112,7 @@ class ModelEngine:
     async def tool_step(self, claim, ordinal, action: ToolCall, continuation: str = "model"):
         """Run one proposed call. continuation is "tool" while later calls of the turn remain."""
         error = None
-        async with self.scheduler.progress(claim) as db:
+        async with self.scheduler.progress(claim, boundary=True) as db:
             grant = (await granted(db, claim, action.name)).get(action.name)
             version = grant.id if grant else None
             row = await step(db, claim, ordinal, "tool", action.model_dump(), version)
@@ -189,7 +189,7 @@ class ModelEngine:
     async def model_step(self, claim, ordinal, messages):
         spec = claim.spec
         prices = Prices(Decimal(0), Decimal(0)) if spec.provider == "mock" else self.remote_prices
-        async with self.scheduler.progress(claim) as db:
+        async with self.scheduler.progress(claim, boundary=True) as db:
             grants = await granted(db, claim)
             tools = [grants[name].tool.function() for name in sorted(grants)]
             row = await step(db, claim, ordinal, "model", {"messages": messages, "tools": tools})

@@ -39,11 +39,18 @@ sequenceDiagram
 | WAITING_FOR_APPROVAL | QUEUED / FAILED | Approval persists the decision and resume checkpoint and enqueues. Rejection ends the run with reason `approval_rejected`. |
 | RUNNING | RETRY_WAIT | Transient failure within attempt budget or expired lease recovered by the reaper. Set next eligible time and release capacity. |
 | RETRY_WAIT | QUEUED | Timer reaches `available_at` and writes a new wakeup. |
-| QUEUED / RUNNING / RETRY_WAIT / WAITING_FOR_APPROVAL | CANCEL_REQUESTED | Authorized caller requests cancellation and invalidates pending approvals. Stop admitting new operations. |
+| QUEUED / RETRY_WAIT | PAUSED | A developer pauses the run. It keeps its checkpoints and no worker claims it. |
+| RUNNING | PAUSE_REQUESTED | A developer pauses a running run. The worker keeps its lease and finishes the step in progress. |
+| PAUSE_REQUESTED | PAUSED | The worker reaches the next step boundary, before reserving or sending anything, and releases capacity. A retry that would wait parks the run as PAUSED instead. |
+| PAUSE_REQUESTED | RUNNING | Resume withdraws the request before the worker reached its boundary. The run may also end or wait for approval first. |
+| PAUSED | QUEUED | Resume writes a new wakeup. The next claim restores the last checkpoint. |
+| QUEUED / RUNNING / RETRY_WAIT / WAITING_FOR_APPROVAL / PAUSE_REQUESTED / PAUSED | CANCEL_REQUESTED | Authorized caller requests cancellation and invalidates pending approvals. Stop admitting new operations. |
 | CANCEL_REQUESTED | CANCELLED | Active owner acknowledges at a safe boundary, or control plane finalizes once no valid lease remains. |
 | Any nonterminal state | TIMED_OUT | Database time reaches the absolute deadline. Invalidate lease and pending approval, release capacity. |
 
 Terminal states are immutable. Every writer locks the run, rechecks the expected state/revision, tests the deadline with database time and commits state plus the next event sequence. A worker additionally locks and verifies the lease owner, generation and remaining validity. The timer can finalize an expired run without worker cooperation. Once an external request is in flight, cancellation or expiry cannot retract its remote effects. Preserve its operation identity for reconciliation.
+
+Workers also fire due schedules. Each fire locks one schedule with SKIP LOCKED and, in one transaction, creates the run with a submission key that names the schedule and the scheduled time, records the outcome and moves the schedule to its next time. [Schedule runs and pause them](../operations/schedules.md)
 
 ## Fair dispatch and retries
 
