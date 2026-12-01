@@ -15,7 +15,7 @@ docker compose up -d --build --wait
 python scripts/demo.py
 ```
 
-Open the [dashboard](http://127.0.0.1:8080) and enter the tenant ID and 30-minute token printed by the demo. It creates sample agents, installs tools, submits runs, and adds a weekday schedule. For a first walkthrough, open **Approvals**, inspect the proposed tool arguments, approve the demo request, and follow the corresponding run in **Runs**. To renew your token, run `python scripts/demo.py token`. The [interactive API reference](http://127.0.0.1:8080/docs) runs on the same port.
+Open the [dashboard](http://127.0.0.1:8080) and enter the tenant ID and token printed by the demo. Local tokens last 30 minutes by default. For an eight-hour token, set `AGENTOS_LOCAL_TOKEN_MINUTES=480` in the root `.env` before issuing it. It creates sample agents, installs tools, submits runs, and adds a weekday schedule. For a first walkthrough, open **Approvals**, inspect the proposed tool arguments, approve the demo request, and follow the corresponding run in **Runs**. To renew your token, run `python scripts/demo.py token`. The [interactive API reference](http://127.0.0.1:8080/docs) runs on the same port.
 
 **Optional CLI.** Install it from the repository root. Replace `TENANT_ID` with the ID printed above, then paste the token at the login prompt.
 

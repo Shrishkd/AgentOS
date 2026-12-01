@@ -99,7 +99,7 @@ function Connect({ onConnect, inbox }: { onConnect: (s: Session) => void; inbox:
         <p>On the machine running AgentOS, from the repository folder:</p>
         <pre>python scripts/demo.py</pre>
         <p>
-          It prints a tenant ID and a 30-minute token, and adds sample tools, agents and runs. For only a new
+          It prints a tenant ID and a local access token, and adds sample tools, agents and runs. For only a new
           token later, run <code>python scripts/demo.py token</code>.
         </p>
       </details>

@@ -85,7 +85,7 @@ Use `curl -N -H "Accept: text/event-stream" ...` on `/runs/{id}/events` to tail 
 
 ## Tenant identity and storage
 
-The local issuer uses RS256 and a 30-minute token lifetime. The first token command generates a key pair in persistent Compose volumes. Only the operator mounts the private key. Membership is looked up on every request using the verified issuer, subject and requested tenant. The tenant API role is a non-owner subject to forced PostgreSQL row-level security. Tenant-qualified foreign keys also apply to privileged writers.
+The local issuer uses RS256 and a default token lifetime of 30 minutes. To issue eight-hour tokens locally, set `AGENTOS_LOCAL_TOKEN_MINUTES=480` in the repository root's `.env` and run `python scripts/demo.py token`. The setting applies to newly issued tokens. The first token command generates a key pair in persistent Compose volumes. Only the operator mounts the private key. Membership is looked up on every request using the verified issuer, subject and requested tenant. The tenant API role is a non-owner subject to forced PostgreSQL row-level security. Tenant-qualified foreign keys also apply to privileged writers.
 
 Use `operator grant` again to change a membership role. Viewers and approvers have read access to the Phase 2 API. Developers and admins can manage versions and submit or cancel runs. For an external RS256 issuer, provision its subject with `grant --issuer <issuer>`, configure `AGENTOS_TOKEN_ISSUER` and `AGENTOS_TOKEN_AUDIENCE`, and mount its trusted public PEM at the API's `AGENTOS_TOKEN_PUBLIC_KEY_FILE` (default `/keys/public/issuer.pem`). Obtain access tokens from that issuer. External key distribution and rotation are operator-managed.
 

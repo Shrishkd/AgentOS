@@ -11,7 +11,7 @@ pip install ./cli
 agentos login --tenant <tenant-id>
 ```
 
-`login` asks for the access token without showing it, checks it with the API and saves the login. `python scripts/demo.py` and `python scripts/demo.py token` print a tenant ID and a 30-minute token. For a stack on another address, add `--url`, as in `agentos login --url http://127.0.0.1:8091 --tenant <tenant-id>`.
+`login` asks for the access token without showing it, checks it with the API and saves the login. `python scripts/demo.py` and `python scripts/demo.py token` print a tenant ID and a local token (30 minutes by default, configurable with `AGENTOS_LOCAL_TOKEN_MINUTES`). For a stack on another address, add `--url`, as in `agentos login --url http://127.0.0.1:8091 --tenant <tenant-id>`.
 
 | Platform | Saved login |
 | --- | --- |

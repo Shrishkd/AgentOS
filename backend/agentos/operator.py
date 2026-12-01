@@ -30,6 +30,15 @@ def write_atomic(path: Path, data: bytes, mode: int) -> None:
 
 
 def issue_token(subject: str) -> str:
+    setting = "AGENTOS_LOCAL_TOKEN_MINUTES"
+    now = datetime.now(UTC)
+    try:
+        minutes = int(os.environ.get(setting, "30"))
+        if minutes < 1:
+            raise ValueError
+        expires = now + timedelta(minutes=minutes)
+    except (ValueError, OverflowError):
+        raise SystemExit(f"{setting} must be a positive whole number of minutes within the supported date range.") from None
     private = Path("/keys/private/issuer.pem")
     public = Path("/keys/public/issuer.pem")
     with private.with_suffix(".lock").open("a") as lock:
@@ -42,9 +51,8 @@ def issue_token(subject: str) -> str:
                                                     serialization.NoEncryption()), 0o600)
         write_atomic(public, key.public_key().public_bytes(
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo), 0o644)
-    now = datetime.now(UTC)
     return jwt.encode({"iss": LOCAL_ISSUER, "aud": "agentos-api", "sub": subject,
-                       "iat": now, "exp": now + timedelta(minutes=30), "jti": str(uuid4())}, key, algorithm="RS256")
+                       "iat": now, "exp": expires, "jti": str(uuid4())}, key, algorithm="RS256")
 
 
 async def grant(args: argparse.Namespace) -> None:

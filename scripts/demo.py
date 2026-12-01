@@ -1,7 +1,7 @@
 """Set up a ready-to-explore AgentOS workspace on the running local Compose stack.
 
     python scripts/demo.py           Tenant, admin token, tools, sample agents, runs and a schedule
-    python scripts/demo.py token     A fresh 30-minute token for the same tenant
+    python scripts/demo.py token     A fresh local token for the same tenant
     python scripts/demo.py --copy    Also copy the token to the clipboard
 
 Run it from any directory after `docker compose up -d --build --wait`. It is safe to
@@ -362,7 +362,7 @@ def main() -> None:
     print(f"  Tenant ID  {api.tenant}")
     print(f"  Token      {api.token}")
     if expiry:
-        print(f"             valid until {expiry:%H:%M} (30 minutes){', copied to the clipboard' if copied else ''}")
+        print(f"             valid until {expiry:%Y-%m-%d %H:%M %Z}{', copied to the clipboard' if copied else ''}")
     if agents_made:
         print()
         print("  Agents     " + "\n             ".join(agents_made))
