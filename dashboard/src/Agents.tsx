@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { CalendarClock, Check, CircleAlert, Globe, Play, Plug, Plus, ShieldAlert, Wrench } from "lucide-react";
+import { CalendarClock, Check, CircleAlert, Globe, Play, Plug, Plus, ShieldAlert, Signpost, Wrench } from "lucide-react";
 import {
   canWrite,
   latestTools,
@@ -11,13 +11,14 @@ import {
   useResource,
   type Agent,
   type ModelOption,
+  type RoutingAgent,
   type Run,
   type Session,
   type Tool,
   type ToolDefinition,
   type Version,
 } from "./api";
-import { PROVIDERS, inputExamples, type Provider } from "./guides";
+import { PROVIDERS, ROUTING_PROBLEMS, inputExamples, type Provider } from "./guides";
 import { Heading, More, Panel, ResultState, Status, Table, useAction } from "./ui";
 
 export function Agents({ session: s }: { session: Session }) {
@@ -56,9 +57,16 @@ export function Agents({ session: s }: { session: Session }) {
             </label>
             <label>
               Description
-              <textarea name="description" maxLength={4096} />
+              <textarea
+                name="description"
+                maxLength={4096}
+                placeholder="Answers weather questions for any city, now and for the next days."
+              />
             </label>
-            <p className="hint">Next you choose its instructions, model, limits and tools in a version.</p>
+            <p className="hint">
+              The router reads the description to decide which agent answers a request on the Ask page. Next you
+              choose its instructions, model, limits and tools in a version.
+            </p>
             {action.error}
             <button className="primary" disabled={action.busy}>
               Save agent
@@ -70,7 +78,7 @@ export function Agents({ session: s }: { session: Session }) {
         <ResultState query={q} />
         {q.data && (
           <Table
-            headers={["Agent", "Description", "Registered"]}
+            headers={["Agent", "Description", "Routing", "Registered"]}
             empty={
               canWrite(s)
                 ? "No agents yet. Choose Create agent to register your first one."
@@ -78,7 +86,12 @@ export function Agents({ session: s }: { session: Session }) {
             }
             rows={agents.map((a) => ({
               key: a.id,
-              cells: [<a href={"/agents/" + a.id}>{a.name}</a>, a.description || "—", time(a.created_at)],
+              cells: [
+                <a href={"/agents/" + a.id}>{a.name}</a>,
+                a.description || "—",
+                a.routable ? "On" : "Off",
+                time(a.created_at),
+              ],
             }))}
           />
         )}
@@ -449,6 +462,84 @@ function VersionCard({
   );
 }
 
+/** What the router reads about the agent, and whether it may choose the agent at all. */
+function RoutingSettings({ s, agent, refresh }: { s: Session; agent: Agent; refresh: () => void }) {
+  const candidates = useResource<{ items: RoutingAgent[] }>(s, "/routes/candidates", 15000),
+    me = candidates.data?.items.find((a) => a.agent_id === agent.id),
+    [description, setDescription] = useState(agent.description),
+    [routable, setRoutable] = useState(agent.routable),
+    [saved, setSaved] = useState(false),
+    action = useAction();
+  const changed = description !== agent.description || routable !== agent.routable;
+  function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    void action.perform(async () => {
+      await request(s, "/agents/" + agent.id, { method: "PATCH", body: JSON.stringify({ description, routable }) });
+      setSaved(true);
+      refresh();
+      void candidates.refetch();
+    });
+  }
+  const status = !me ? null : me.eligible ? (
+    <p className="availability ok">
+      <Check size={14} /> The router can choose this agent for requests on the <a href="/ask">Ask</a> page.
+    </p>
+  ) : (
+    <p className="availability warn">
+      <CircleAlert size={14} /> The router cannot choose this agent now. {me.problem && ROUTING_PROBLEMS[me.problem]}
+    </p>
+  );
+  return (
+    <Panel title="Routing" action={<Signpost size={18} />}>
+      {canWrite(s) ? (
+        <form className="editor" onSubmit={save}>
+          {status}
+          <label>
+            Description for the router
+            <textarea
+              value={description}
+              maxLength={4096}
+              placeholder="Say what this agent is for, such as: Answers weather questions for any city."
+              onChange={(e) => {
+                setDescription(e.target.value);
+                setSaved(false);
+              }}
+            />
+          </label>
+          <p className="hint">The router also reads the newest published version's instructions and tools.</p>
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={routable}
+              onChange={(e) => {
+                setRoutable(e.target.checked);
+                setSaved(false);
+              }}
+            />
+            Let the router choose this agent
+          </label>
+          {action.error}
+          <div className="actions">
+            <button className="primary" disabled={action.busy || !changed}>
+              Save routing
+            </button>
+            {saved && !changed && (
+              <span className="hint" role="status">
+                Saved.
+              </span>
+            )}
+          </div>
+        </form>
+      ) : (
+        <div className="editor">
+          {status}
+          <p className="hint">Routing is {agent.routable ? "on" : "off"} for this agent.</p>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 function SetupSteps({ versions }: { versions: Version[] }) {
   const steps = [
     ["Create the agent", true],
@@ -540,6 +631,7 @@ export function AgentDetail({ session: s, id }: { session: Session; id: string }
           ))}
         <More query={versions} />
       </Panel>
+      {q.data && <RoutingSettings key={q.data.id} s={s} agent={q.data} refresh={() => void q.refetch()} />}
     </>
   );
 }
