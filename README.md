@@ -1,61 +1,84 @@
-# AgentOS
+﻿# AgentOS
 
-AgentOS is a runtime for long-running AI agents. It pins each run to an immutable agent version, records every model and tool step in PostgreSQL so a run survives worker crashes and can be paused and resumed, and holds protected actions for human approval.
+AgentOS is a self-hosted runtime for long-running AI agents. You publish an agent with instructions, a model, tool permissions, and execution limits. Each run uses that exact version and leaves a record of its inputs, model calls, tool results, approvals, and final outcome in PostgreSQL.
 
-Agents call built-in tools, HTTP tools on allowed hosts and tools from remote MCP servers, with credentials sealed in workspace secrets. Runs start on demand, from the command line or on a schedule. Signed webhooks report finished runs and budget alerts, and a monthly budget can stop real-model spending at its limit.
+The runtime addresses a problem that shows up as soon as an agent can take action: a worker can crash after an external service accepts a request, or a run can spend hours waiting for a reviewer. AgentOS checkpoints completed steps, binds approvals to the proposed tool arguments, and records uncertain outcomes when repeating an external call could duplicate its effect. The dashboard, HTTP API, and CLI all operate on the same run history. [Execution guarantees](docs/adr/004-execution-guarantees.md)
 
-The production Compose release serves HTTPS, drains workers during upgrades, routes operational alerts and recovers interrupted runs from PostgreSQL base backups and archived WAL. [Deployment and recovery runbook](docs/operations/production.md) · [Performance measurements](benchmarks/results.md)
+## Run it locally
 
-## Quick start
-
-You need Docker with Compose v2 and Python 3.12 or newer. The same commands work in PowerShell, bash and zsh. Run them from this directory, using `python3` where `python` is not available.
+You need Git, Docker with Linux containers and Compose v2, and Python 3.12 for the demo script. The built-in receipt agent and deterministic mock model work without a model server or provider API key.
 
 ```sh
-docker compose -f compose.yaml -f compose.observability.yaml up -d --build --wait
+git clone https://github.com/Shrishkd/AgentOS.git
+cd AgentOS
+docker compose up -d --build --wait
 python scripts/demo.py
 ```
 
-The demo script creates a `demo` tenant with an admin login, installs every built-in tool, adds sample agents and a weekday schedule, and starts a few runs. One run waits for your approval. It prints a tenant ID and a 30-minute access token. Open the [dashboard](http://127.0.0.1:8080), paste both, and tick **Keep me connected in this browser tab** to survive reloads. When the token expires, `python scripts/demo.py token` prints a new one.
+Open the [dashboard](http://127.0.0.1:8080) and enter the tenant ID and 30-minute token printed by the demo. It creates sample agents, installs tools, submits runs, and adds a weekday schedule. For a first walkthrough, open **Approvals**, inspect the proposed tool arguments, approve the demo request, and follow the corresponding run in **Runs**. To renew your token, run `python scripts/demo.py token`. The [interactive API reference](http://127.0.0.1:8080/docs) runs on the same port.
 
-If a worker serves a real model, the script also creates an agent that uses it. [Connect Ollama or another model server](docs/operations/model-runtime.md)
+**Optional CLI.** Install it from the repository root. Replace `TENANT_ID` with the ID printed above, then paste the token at the login prompt.
 
-In the dashboard:
+```sh
+python -m pip install ./cli
+agentos login --url http://127.0.0.1:8080 --tenant TENANT_ID
+agentos run "Demo receipt" --text "Hello"
+agentos schedules list
+```
 
-- **Overview** shows this week's runs, the success rate, active work, pending approvals and capacity.
-- **Agents** creates an agent and guides you through its first version: provider, model, limits and tool grants. The model sees only granted tools and decides which one each step needs. **Start run** offers example inputs for each granted tool.
-- **Runs** follow a live timeline. They show the answer, each model and tool step, and a plain-language explanation when something fails. A run can be paused between steps and resumed from its last checkpoint.
-- **Schedules** start an agent's runs at set times in a chosen time zone, such as every weekday at 09:00, and record what happened at each time.
-- **Approvals** holds protected tool calls until a reviewer approves or rejects the exact arguments.
-- **Tools** installs and disables tools. **Usage & analytics** charts runs by outcome and token use per model, and this month's spending against the workspace budget.
-- **Webhooks** sends a signed notification to another system when a run finishes or waits for approval, or when spending reaches a budget alert.
-- **System health** is available before sign-in.
+Run `docker compose down` to stop the local stack while retaining its data and credentials in Docker volumes. For manual tenant setup or a worker backed by Ollama or another OpenAI-compatible endpoint, see the [first-run walkthrough](docs/operations/first-run.md) and [model configuration guide](docs/operations/model-runtime.md).
 
-[Dashboard](http://127.0.0.1:8080) · [Manual setup and API walkthrough](docs/operations/first-run.md) · [API reference](http://127.0.0.1:8080/docs) · [Grafana](http://127.0.0.1:3000) · [Jaeger](http://127.0.0.1:16686)
+## How a run works
 
-To work from a terminal or a CI job, install the command-line client with `pip install ./cli`. `agentos run "Demo receipt" --text "Hello"` waits for a run and prints its answer, `agentos schedules list` shows what runs when, and `agentos listen` shows webhooks arriving as runs finish. [Use the command line](docs/operations/cli.md)
+1. **Publish a version.** Choose a provider and model, grant specific tool versions, and set limits for steps, tokens, time, and optionally cost. Editing an agent later leaves previously submitted runs pinned to their published versions.
+2. **Submit or schedule.** The API accepts a tenant-scoped request with an idempotency key. PostgreSQL records the run and the intent to dispatch it together. Cron schedules support named time zones, a pinned version or the latest published version, and a history of each scheduled occurrence.
+3. **Claim and execute.** A publisher reads pending dispatch records and sends wakeups through NATS JetStream. A worker claims eligible work in PostgreSQL under a lease, calls the model and granted tools, and checkpoints progress. A replacement worker can recover committed progress after a lease expires.
+4. **Review and observe.** A protected tool call waits for a decision on its exact arguments. Operators can also pause a run at a step boundary, resume it, or follow its ordered events. Signed webhooks report outcomes, approval waits, and budget thresholds to other systems.
 
-Stop the stack with `docker compose down`. Data and passwords stay in Docker volumes. `docker compose down -v` erases them.
+## Architecture and stack
 
-## Design and operations
+```mermaid
+flowchart LR
+    Clients[Dashboard / CLI / API clients] --> API[FastAPI]
+    API --> DB[(PostgreSQL)]
+    API --> Redis[(Redis rate limits)]
+    DB --> Publisher[Outbox publisher]
+    Publisher --> Broker[NATS JetStream]
+    Broker --> Worker[Worker pool]
+    Worker -->|Claims, leases, checkpoints| DB
+    Worker --> Models[Model providers]
+    Worker --> Tools[Built-in, HTTP and MCP tools]
+```
 
-Workers resume interrupted model runs from committed checkpoints. The recovery suite kills service processes at known boundaries and verifies the replacement worker's output, attempts and usage. [Recovery walkthrough](docs/operations/worker-failure-runbook.md#verify-checkpoint-recovery)
-
-| Start here | What to review |
+| Component | Implementation and responsibility |
 | --- | --- |
-| [Inspect an execution](docs/operations/observability.md) | Resume a live event stream, trace a retry across workers and reconcile token and cost totals |
-| [Review a protected action](docs/operations/tool-approvals.md) | Install a tenant tool, inspect a pending report in the approval inbox and verify the resulting effect |
-| [Receive webhooks](docs/operations/webhooks.md) | Get a signed notification when a run finishes or waits for a reviewer, verify it and follow retries |
-| [Schedule runs and pause them](docs/operations/schedules.md) | Run an agent on a cron schedule in any time zone, see what each time did, and pause a run between steps |
-| [Use the command line](docs/operations/cli.md) | Run and schedule agents, follow and pause runs, review tool calls and receive webhooks from a terminal or CI job |
-| [Set a monthly budget](docs/operations/budgets.md) | Cap a workspace's model spending each month, get alerts as it grows and optionally stop real-model runs at the limit |
-| [Connect an MCP server](docs/operations/mcp-servers.md) | Discover a remote MCP server's tools, add the ones agents may use and see how each call is checked |
-| [Define an HTTP tool](docs/operations/http-tools.md) | Let agents call a web service on an allowed host, with typed inputs, versions and approval for writes |
-| [Technical specification](docs/architecture/overview.md) | System boundaries, guarantees and the path of a run |
-| [Execution lifecycle](docs/architecture/execution-lifecycle.md) | State transitions, scheduling and transaction boundaries |
-| [Crash recovery](docs/architecture/crash-recovery.md) | What happens when a worker dies before or after an external call |
-| [Database design](docs/architecture/database-design.md) | Tables, tenant isolation, constraints and indexes |
-| [API contract](docs/api.md) | Registering an agent, submitting work and following its history |
-| [Threat model](docs/architecture/security.md) | Who can authorize actions and where untrusted data enters |
-| [Implementation backlog](docs/backlog.md) | Dependencies, acceptance tests, the phase handoffs and the features added since |
+| Control plane | Python 3.12, FastAPI, and Pydantic validate requests and expose tenant-scoped APIs. SQLAlchemy and asyncpg handle database access. Alembic manages migrations. |
+| Storage and dispatch | PostgreSQL 17 owns versions, queues, leases, checkpoints, usage, and approvals. Redis handles short-lived submission counters. JetStream wakes workers when work becomes available. |
+| Execution | Python workers run model and tool steps, process schedules, and deliver webhooks. HTTP tools use configured hosts and typed inputs. Remote Model Context Protocol (MCP) tools can be discovered, imported, and granted by version. |
+| User interfaces | React, TypeScript, Vite, and TanStack Query power the dashboard. The installable Python CLI uses the standard library and supports scripting and CI. |
+| Operations | Docker Compose runs the stack. The optional observability overlay adds Prometheus metrics, Grafana dashboards, and OpenTelemetry traces in Jaeger. |
 
-The highest-impact decision to review is how to handle a tool that times out after accepting a request. The design preserves the operation identity and records an unresolved outcome when the tool cannot safely deduplicate or reconcile the request. [Execution guarantees](docs/adr/004-execution-guarantees.md)
+**Workspace controls.** Tenant roles and PostgreSQL row-level security scope access. The API encrypts workspace credentials with a public key, and workers decrypt them when dispatching authorized tool calls. Monthly budgets can alert at spending thresholds or block additional paid model work. [Security model](docs/architecture/security.md) · [Tool approvals](docs/operations/tool-approvals.md) · [Budgets](docs/operations/budgets.md)
+
+## Development and operations
+
+The runtime and migrations live in `backend/`, the web app in `dashboard/`, and the command-line package in `cli/`. The `scripts/` directory contains the demo, integration checks, and failure-recovery exercises. For a development check with Docker running and `uv` installed, run the backend and CLI tests from `backend/`:
+
+```sh
+uv run --locked pytest -q tests integration ../cli/tests
+```
+
+To inspect a local run across services, start the observability overlay from the repository root:
+
+```sh
+docker compose -f compose.yaml -f compose.observability.yaml up -d --build --wait
+```
+
+Open [Grafana](http://127.0.0.1:3000) for execution metrics or [Jaeger](http://127.0.0.1:16686) for traces. Use the same two Compose files with `down` to stop the overlay. Production deployment has a separate runbook covering HTTPS, credential provisioning, worker draining, PostgreSQL backups, and recovery.
+
+| To learn more | Guides |
+| --- | --- |
+| Build and automate workflows | [API contract](docs/api.md) · [CLI](docs/operations/cli.md) · [Schedules](docs/operations/schedules.md) · [Webhooks](docs/operations/webhooks.md) |
+| Connect external services | [HTTP tools and secrets](docs/operations/http-tools.md) · [MCP servers](docs/operations/mcp-servers.md) |
+| Understand execution guarantees | [Run lifecycle](docs/architecture/execution-lifecycle.md) · [Database design](docs/architecture/database-design.md) · [Crash recovery](docs/architecture/crash-recovery.md) |
+| Test, deploy, and troubleshoot | [Local development](docs/operations/local-development.md) · [Observability](docs/operations/observability.md) · [Production and recovery](docs/operations/production.md) · [Benchmark results](benchmarks/results.md) |
