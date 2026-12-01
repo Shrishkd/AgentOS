@@ -24,6 +24,7 @@ from check_webhooks import check_webhooks
 from check_cli import check_cli
 from check_budgets import check_budgets
 from check_schedules import check_schedules
+from check_routing import check_routing
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -126,6 +127,7 @@ def main(browser: bool, observability: bool, benchmark_report: Path | None = Non
         check_cli(base, run_path, token, compose, sql)
         check_budgets(base, run_path, token, compose, sql, browser)
         check_schedules(base, run_path, token, compose, sql, browser)
+        check_routing(base, run_path, token, compose, sql, browser)
         check_workers(base, run_path, token, compose, sql)
         recovery = check_recovery(base, run_path, token, remote, compose, sql)
         if benchmark_report:
