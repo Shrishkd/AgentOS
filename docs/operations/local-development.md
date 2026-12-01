@@ -39,7 +39,8 @@ The last five rows describe service settings wired in `compose.yaml`. For standa
 ## Verification
 
 - Backend tests use Python 3.12. From `backend` run `uv run --locked pytest -q`.
-- From `dashboard` run `npm ci` and `npm run build` using Node 22.12+ or Node 24. To work on the UI, start Compose on its default port and run `npm run dev` here. Vite forwards probe requests to the gateway.
+- From `dashboard` run `npm ci` and `npm run build` using Node 22.12+ or Node 24. To work on the UI, start Compose on its default port and run `npm run dev` here. Vite forwards API and probe requests to the gateway. For a stack on another port, set `AGENTOS_API_URL`, as in `AGENTOS_API_URL=http://127.0.0.1:8091 npm run dev`.
+- The dashboard's look comes from `dashboard/src/styles`: `tokens.css` holds every color, radius and shadow for the light and dark themes, then `base.css` (elements, controls, buttons), `shell.css` (sidebar, top bar, drawer), `components.css`, `pages.css` and `charts.css`. Change a token rather than a color in a rule, so both themes stay consistent. The logo is `src/brand.tsx` and `public/favicon.svg`.
 - From the root, `python scripts/check_foundation.py` creates a disposable project on a random loopback port. It verifies clean startup, migration replay and downgrade/upgrade, tenant permissions, version grants, concurrent run admission and transaction rollback. It then exercises dependency outages, recreates the containers and retrieves a persisted run. It removes the temporary project's resources.
 - For the same browser check as CI, install dashboard dependencies, run `npx playwright install chromium` from `dashboard`, then run `python scripts/check_foundation.py --browser` from the root. To use an installed Chrome instead, set `AGENTOS_BROWSER_CHANNEL=chrome` for the test. The browser opens the real dashboard, pauses polling, simulates a failed health request, refreshes after recovery and checks mobile overflow.
 
