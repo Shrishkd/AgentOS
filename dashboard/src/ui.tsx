@@ -1,26 +1,43 @@
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { Inbox, RefreshCw } from "lucide-react";
 import { TERMINAL, duration, short, time, type Run } from "./api";
 
-export function Heading({ title, children }: { title: string; children?: ReactNode }) {
+/** A page's title, an optional sentence about it, and its actions on the right. */
+export function Heading({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <div className="heading">
-      <h1>{title}</h1>
-      {children}
+      <div className="heading-text">
+        <h1>{title}</h1>
+        {description && <p className="heading-description">{description}</p>}
+      </div>
+      {children && <div className="heading-tools">{children}</div>}
     </div>
   );
 }
 export function Panel({
   title,
   action,
+  id,
+  className,
   children,
 }: {
   title: string;
   action?: ReactNode;
+  /** Lets a page link to this panel. */
+  id?: string;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <section className="panel">
+    <section className={"panel" + (className ? " " + className : "")} id={id}>
       <div className="panel-head">
         <h2>{title}</h2>
         {action}
@@ -29,9 +46,24 @@ export function Panel({
     </section>
   );
 }
+/** A state as a pill with a colored dot. The text names the state, so color never carries it alone. */
 export function Status({ value }: { value: string }) {
   return (
     <span className={"state state-" + value.toLowerCase()}>{value.replaceAll("_", " ").toLowerCase()}</span>
+  );
+}
+/** An identifier such as deepwiki_read_wiki_structure, allowed to wrap after each underscore or slash. */
+export function Breakable({ text }: { text: string }) {
+  const parts = text.split(/(?<=[_/])/);
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </>
   );
 }
 type Result = { isPending: boolean; error: Error | null; refetch: () => unknown };
