@@ -53,6 +53,23 @@ def test_state_machine():
         validate_transition(State.QUEUED, State.SUCCEEDED)
 
 
+def test_pausing_waits_for_a_step_boundary_and_resuming_requeues():
+    # Waiting runs pause at once. A running one asks its worker to pause after the current step.
+    for current in (State.QUEUED, State.RETRY_WAIT):
+        validate_transition(current, State.PAUSED)
+    validate_transition(State.RUNNING, State.PAUSE_REQUESTED)
+    for target in (State.PAUSED, State.RUNNING, State.SUCCEEDED, State.FAILED, State.WAITING_FOR_APPROVAL,
+                   State.CANCEL_REQUESTED):
+        validate_transition(State.PAUSE_REQUESTED, target)
+    for target in (State.QUEUED, State.CANCEL_REQUESTED, State.TIMED_OUT):
+        validate_transition(State.PAUSED, target)
+    # A run waiting for a reviewer is already stopped, and a paused run never runs without resuming.
+    for current, target in ((State.WAITING_FOR_APPROVAL, State.PAUSED), (State.PAUSED, State.RUNNING),
+                            (State.RUNNING, State.PAUSED), (State.PAUSE_REQUESTED, State.RETRY_WAIT)):
+        with pytest.raises(DomainError):
+            validate_transition(current, target)
+
+
 def test_invalid_identity_claims_are_rejected_before_database_access(tmp_path):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = tmp_path / "public"
