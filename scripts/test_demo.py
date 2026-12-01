@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from demo import AGENTS, WEATHER, WEATHER_AGENT, cli_example, plan, token_expiry
+from demo import AGENTS, SCHEDULE, WEATHER, WEATHER_AGENT, cli_example, ensure_schedule, plan, token_expiry
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
@@ -60,3 +60,27 @@ def test_the_cli_example_prefers_a_real_model():
         'agentos run "Demo assistant (openai/gpt-oss-120b)" --text "What can you help me with?"')
     assert cli_example(["Demo tool runner", "Demo receipt"]) == 'agentos run "Demo receipt" --text "Hello"'
     assert cli_example([]) == "agentos agents"
+
+
+class FakeApi:
+    def __init__(self, existing):
+        self.existing, self.posted = existing, []
+
+    def pages(self, path):
+        assert path == "/schedules"
+        return iter(self.existing)
+
+    def ok(self, method, path, body=None, key=None):
+        self.posted.append((method, path, body))
+        return {**body, "id": "new", "description": "Weekdays at 09:00"}
+
+
+def test_the_demo_schedule_is_reused_or_added_for_the_receipt_agent():
+    from agentos.cron import next_after, parse, zone
+    from datetime import UTC, datetime
+    next_after(parse(SCHEDULE["cron"]), datetime.now(UTC), zone(SCHEDULE["timezone"]))
+    added = FakeApi([{"name": "Other", "id": "x"}])
+    assert ensure_schedule(added, "agent-1")["id"] == "new"
+    assert added.posted == [("POST", "/schedules", {**SCHEDULE, "agent_id": "agent-1"})]
+    kept = FakeApi([{"name": "Weekday receipt", "id": "old"}])
+    assert ensure_schedule(kept, "agent-1")["id"] == "old" and kept.posted == []

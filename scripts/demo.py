@@ -1,11 +1,11 @@
 """Set up a ready-to-explore AgentOS workspace on the running local Compose stack.
 
-    python scripts/demo.py           Tenant, admin token, tools, sample agents and runs
+    python scripts/demo.py           Tenant, admin token, tools, sample agents, runs and a schedule
     python scripts/demo.py token     A fresh 30-minute token for the same tenant
     python scripts/demo.py --copy    Also copy the token to the clipboard
 
 Run it from any directory after `docker compose up -d --build --wait`. It is safe to
-repeat: the tenant, membership, tools and agents are reused, and each run adds new runs.
+repeat: the tenant, membership, tools, agents and schedule are reused, and each run adds new runs.
 Requires Python 3.12+ and Docker Compose. Uses only the standard library.
 """
 import argparse
@@ -25,6 +25,9 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED"}
 LIMITS = {"max_steps": 6, "max_tokens": 20000, "timeout_seconds": 600}
+# The receipt agent costs nothing, so its schedule can stay active on any machine.
+SCHEDULE = {"name": "Weekday receipt", "cron": "0 9 * * 1-5", "timezone": "UTC",
+            "input": {"text": "Started by the demo's weekday schedule"}}
 
 AGENTS = [
     {
@@ -290,6 +293,14 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 
+def ensure_schedule(api: Api, agent_id: str) -> dict:
+    """A schedule for the free receipt agent, so the Schedules page shows one at work."""
+    for schedule in api.pages("/schedules"):
+        if schedule["name"] == SCHEDULE["name"]:
+            return schedule
+    return api.ok("POST", "/schedules", {**SCHEDULE, "agent_id": agent_id})
+
+
 def cli_example(agents: list[str]) -> str:
     """A first CLI command for the demo's agents: a real model if one is served, else the receipt."""
     assistant = next((name for name in agents if name.startswith("Demo assistant")), None)
@@ -322,6 +333,7 @@ def main() -> None:
     agents_made = []
     real_model = False
     tools = {}
+    schedule = None
     if args.command == "setup":
         tools = install_tools(api)
         tools.update(define_http_tools(api))
@@ -334,6 +346,8 @@ def main() -> None:
         for spec in plan(models, weather, list(wiki)):
             agent_id, version_id = ensure_agent(api, spec, tools, existing)
             agents_made.append(spec["name"])
+            if spec["name"] == "Demo receipt":
+                schedule = ensure_schedule(api, agent_id)
             for body in [] if args.no_runs else spec["runs"]:
                 run = api.ok("POST", "/runs", {"agent_version_id": version_id, "input": body}, key=str(uuid4()))
                 runs.append({"agent": spec["name"], "id": run["id"], "status": run["status"]})
@@ -352,6 +366,10 @@ def main() -> None:
     if agents_made:
         print()
         print("  Agents     " + "\n             ".join(agents_made))
+    if schedule:
+        print()
+        print(f"  Schedule   {schedule['name']}: {schedule['description'].lower()} {schedule['timezone']}, "
+              "running Demo receipt")
     if runs:
         print()
         width = max(len(r["agent"]) for r in runs)
