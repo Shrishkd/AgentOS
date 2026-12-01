@@ -1,7 +1,8 @@
 """Workspace budgets: a monthly spending limit in USD, alerts as spending grows, and an optional stop.
 
-Spending is priced model usage in the current UTC calendar month. A reported call counts its estimated
-cost. A call whose outcome is unknown counts the worst case reserved for it, because the provider may have
+Spending is priced model usage in the current UTC calendar month: the model calls of runs, and the calls
+that chose an agent for a request written in plain language (see routing.py). A reported call counts its
+estimated cost. A call whose outcome is unknown counts the worst case reserved for it, because the provider may have
 charged for it. Calls to a model without a configured price cannot be counted and are reported apart.
 
 Each alert threshold, and the limit itself, alerts once a month for a given limit. The alert is recorded
@@ -25,11 +26,16 @@ PERIOD = """SELECT date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') AT 
     (date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC') + interval '1 month') AT TIME ZONE 'UTC' AS finish"""
 # The cost a call counts: its estimate once reported, its reserved worst case while its outcome is unknown.
 COUNTED = "CASE status WHEN 'reported' THEN estimated_cost WHEN 'unknown' THEN reserved_cost END"
+# This month's model calls: those of runs, and those that routed requests. Routing keeps its call on the route.
+CALLS = """(SELECT status,estimated_cost,reserved_cost,created_at FROM usage_records
+    WHERE tenant_id=:tenant AND created_at>=:start
+    UNION ALL SELECT usage_status,estimated_cost,reserved_cost,created_at FROM routes
+    WHERE tenant_id=:tenant AND created_at>=:start AND usage_status IS NOT NULL) AS calls"""
 SPENDING = """SELECT coalesce(sum(estimated_cost) FILTER (WHERE status='reported'),0) AS reported,
     coalesce(sum(reserved_cost) FILTER (WHERE status='unknown'),0) AS unconfirmed,
     coalesce(sum(reserved_cost) FILTER (WHERE status='reserved'),0) AS in_flight,
     count(*) FILTER (WHERE status='reported' AND estimated_cost IS NULL) AS unpriced
-    FROM usage_records WHERE tenant_id=:tenant AND created_at>=:start"""
+    FROM """ + CALLS
 BUDGET = """SELECT monthly_limit_usd,alert_thresholds,enforcement,created_at,updated_at,updated_by
     FROM workspace_budgets WHERE tenant_id=:tenant"""
 RECORD_ALERT = """INSERT INTO budget_alerts (tenant_id,period,threshold_percent,limit_usd,spent_usd,enforcement)
@@ -117,6 +123,16 @@ async def allowance(db, tenant) -> Decimal | None:
     start, _ = await period(db)
     usage = await spending(db, tenant, start)
     return limit - usage["spent"] - usage["in_flight"]
+
+
+async def stopped_until(db, tenant) -> datetime | None:
+    """When a blocking budget is used up, the time it resets. Until then no real model may run."""
+    limit = await db.scalar(text("""SELECT monthly_limit_usd FROM workspace_budgets
+        WHERE tenant_id=:tenant AND enforcement='block'"""), {"tenant": tenant})
+    if limit is None:
+        return None
+    start, finish = await period(db)
+    return finish if (await spending(db, tenant, start))["spent"] >= limit else None
 
 
 async def blocked_until(db, tenant, version_id) -> datetime | None:

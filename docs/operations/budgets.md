@@ -8,6 +8,7 @@ The budget counts priced model calls made in the current UTC calendar month:
 
 - **Reported calls** count their estimated cost: the tokens the provider reported, at the worker's prices.
 - **Calls with an unknown outcome**, such as a provider timeout, count the worst case reserved for them, because the provider may have charged for them. The dashboard shows them as **Unconfirmed calls**.
+- **Routing calls**, in which a worker's model chooses the agent for a request in plain language, count like run calls. [Ask in plain language](routing.md)
 - **Mock and built-in runs** cost nothing.
 
 Prices come from `AGENTOS_MODEL_INPUT_USD_PER_MILLION` and `AGENTOS_MODEL_OUTPUT_USD_PER_MILLION` on the worker that serves the model. Without them, AgentOS cannot count a call and lists it under **Unpriced calls**. [Configure prices](model-runtime.md)

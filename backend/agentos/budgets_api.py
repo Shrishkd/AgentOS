@@ -80,8 +80,7 @@ async def status(access) -> dict:
     start, finish = await budgets.period(db)
     usage = await budgets.spending(db, access.tenant, start)
     days = (await db.execute(text(f"""SELECT (created_at AT TIME ZONE 'UTC')::date AS day,
-        coalesce(sum({budgets.COUNTED}),0) AS spent_usd FROM usage_records
-        WHERE tenant_id=:tenant AND created_at>=:start GROUP BY 1 ORDER BY 1"""),
+        coalesce(sum({budgets.COUNTED}),0) AS spent_usd FROM {budgets.CALLS} GROUP BY 1 ORDER BY 1"""),
         {**params, "start": start})).mappings().all()
     alerts = (await db.execute(text("""SELECT id,threshold_percent,limit_usd,spent_usd,enforcement,created_at
         FROM budget_alerts WHERE tenant_id=:tenant AND period=:period
