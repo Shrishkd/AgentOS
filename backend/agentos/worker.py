@@ -2,12 +2,13 @@ import asyncio
 import hashlib
 import json
 import random
+from time import monotonic
 from uuid import uuid4
 
 import httpx
 from nats.errors import TimeoutError as FetchTimeout
 
-from . import probe
+from . import probe, schedules
 from .config import tool_hosts, webhook_hosts
 from .runtime import CONSUMER, STREAM, log_error, pause, serve
 from .scheduler import Claim, ClaimOutcome, LeaseLost, RetryScheduled, RunInterrupted, Scheduler
@@ -146,6 +147,7 @@ async def run_slots(cfg, nc, stop, scheduler, models):
     # MCP discovery and webhook delivery run beside the slots, so a slow server never delays heartbeats or runs.
     background = [asyncio.create_task(discovery_loop(scheduler.engine, cfg.secrets_private_key_file, stop)),
                   asyncio.create_task(delivery_loop(scheduler.engine, cfg.secrets_private_key_file, stop))]
+    next_cleanup = monotonic() + 60
     try:
         while not stop.is_set():
             if nc.is_closed or any(task.done() for task in tasks):
@@ -160,6 +162,13 @@ async def run_slots(cfg, nc, stop, scheduler, models):
                 for _ in range(8):
                     if not await scheduler.promote_one():
                         break
+                # Every worker fires due schedules. Locked schedules are skipped, so each fires once.
+                for _ in range(8):
+                    if not await schedules.fire_one(scheduler.engine):
+                        break
+                if monotonic() >= next_cleanup:
+                    await schedules.cleanup(scheduler.engine)
+                    next_cleanup = monotonic() + 600
             except Exception as exc:
                 log_error("worker_maintenance_retry", exc)
             await pause(stop, min(2, cfg.lease_seconds / 4))
