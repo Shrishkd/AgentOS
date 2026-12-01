@@ -1,0 +1,9 @@
+/* The dashboard's styles: Tailwind's reset, then the design tokens, elements, the app frame, shared
+   components and page layouts, in that order. */
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./base.css";
+@import "./shell.css";
+@import "./components.css";
+@import "./pages.css";
+@import "./charts.css";

@@ -1,0 +1,129 @@
+/* Design tokens. Every color, radius and shadow in the dashboard comes from here, in both themes.
+   Dark mode is its own set of steps, not an inversion: surfaces get lighter as they rise. */
+:root {
+  color-scheme: light;
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f9fafb;
+  --surface-3: #f1f3f6;
+  --hover: #f3f4f7;
+  --border: #e5e7ec;
+  --border-strong: #d3d7df;
+  --text: #0e1525;
+  --text-2: #424b60;
+  --text-3: #687186;
+
+  --accent: #5b5bd6;
+  --accent-solid: #5b5bd6;
+  --accent-solid-hover: #4b4bc6;
+  --accent-soft: #eef0ff;
+  --accent-border: #c8cbf6;
+  --accent-text: #4343b3;
+  --ring: 0 0 0 3px rgb(91 91 214 / 0.25);
+  --brand-gradient: linear-gradient(135deg, #5b5bf0 0%, #7c4dff 55%, #b14cf0 100%);
+
+  /* Status: good, warning, bad, in progress, paused by choice, and neutral. */
+  --good: #0f7a4a;
+  --good-soft: #e8f6ee;
+  --good-dot: #16a364;
+  --warn: #974c00;
+  --warn-soft: #fff4e2;
+  --warn-dot: #f59e0b;
+  --bad: #b42318;
+  --bad-soft: #fdeeec;
+  --bad-dot: #e5484d;
+  --bad-border: #f4c0ba;
+  --info: #1d5bc8;
+  --info-soft: #eaf1ff;
+  --info-dot: #3b82f6;
+  --calm: #5a3ebd;
+  --calm-soft: #f2eeff;
+  --calm-dot: #8b5cf6;
+  --neutral-soft: #f0f2f5;
+  --neutral-dot: #9aa1b1;
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --shadow-xs: 0 1px 2px rgb(16 24 40 / 0.05);
+  --shadow-sm: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.05);
+  --shadow-md: 0 8px 20px -6px rgb(16 24 40 / 0.12), 0 2px 6px -2px rgb(16 24 40 / 0.06);
+  --shadow-lg: 0 24px 48px -12px rgb(16 24 40 / 0.22);
+
+  --sidebar-width: 252px;
+  --topbar-height: 56px;
+  --content-width: 1240px;
+
+  /* Charts. The run outcome pair passes the dataviz checks (lightness band, chroma, CVD separation,
+     contrast) on both surfaces. "Other" is a recessive neutral bucket with a legend and a table view. */
+  --chart-good: #0b6e35;
+  --chart-bad: #ef6b61;
+  --chart-other: #c4c9d4;
+  /* A meter's fill carries the budget's state; its track is a lighter step of the same hue. Each fill
+     measures at least 3:1 against its track and the surface. The state is also written beside the meter. */
+  --meter-ok: var(--accent);
+  --meter-ok-track: #e3e4fb;
+  --meter-warn: #b35c00;
+  --meter-warn-track: #fbe9d6;
+  --meter-over: #c43c37;
+  --meter-over-track: #f8dedc;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0b0f;
+  --surface: #121419;
+  --surface-2: #161920;
+  --surface-3: #1d2029;
+  --hover: #1a1d25;
+  --border: #252933;
+  --border-strong: #333845;
+  --text: #eceef3;
+  --text-2: #b3b9c7;
+  --text-3: #858c9e;
+
+  --accent: #8b8dff;
+  --accent-solid: #5b5bd6;
+  --accent-solid-hover: #6b6be3;
+  --accent-soft: rgb(139 141 255 / 0.13);
+  --accent-border: rgb(139 141 255 / 0.36);
+  --accent-text: #b2b4ff;
+  --ring: 0 0 0 3px rgb(139 141 255 / 0.3);
+
+  --good: #5fd49a;
+  --good-soft: rgb(52 199 123 / 0.13);
+  --good-dot: #34c77b;
+  --warn: #f6b766;
+  --warn-soft: rgb(245 158 11 / 0.13);
+  --warn-dot: #f5a524;
+  --bad: #ff9087;
+  --bad-soft: rgb(240 68 56 / 0.14);
+  --bad-dot: #f2555a;
+  --bad-border: rgb(240 68 56 / 0.4);
+  --info: #86b4ff;
+  --info-soft: rgb(59 130 246 / 0.15);
+  --info-dot: #4f8ff7;
+  --calm: #c4adff;
+  --calm-soft: rgb(139 92 246 / 0.16);
+  --calm-dot: #9d74fa;
+  --neutral-soft: #1f232c;
+  --neutral-dot: #6e7587;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-md: 0 10px 24px -8px rgb(0 0 0 / 0.6);
+  --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 0.7);
+
+  --chart-good: #43b873;
+  --chart-bad: #c74842;
+  --chart-other: #3a3f4b;
+  --meter-ok-track: #2a2b52;
+  --meter-warn: #f0a548;
+  --meter-warn-track: #4a3a24;
+  --meter-over: #f07a72;
+  --meter-over-track: #4d2c2a;
+}
