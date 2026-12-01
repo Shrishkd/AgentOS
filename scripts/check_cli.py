@@ -119,6 +119,35 @@ def check_cli(base, run_path, developer, compose, sql):
     call("/webhooks/" + hook["id"], token=admin, expected=404)
     cli("webhooks", "list", token=developer, expect=3)
 
+    # Schedules from the CLI: preview, add, run now, show, pause, resume and remove.
+    out, _ = cli("schedules", "preview", "0 9 * * 1-5", "--tz", "Asia/Kolkata")
+    assert out.startswith("Weekdays at 09:00 (Asia/Kolkata)") and len(out.splitlines()) == 6, out
+    out, _ = cli("schedules", "add", "CLI digest", "--agent", "CLI agent", "--cron", "0 6 29 2 *", "--text", "digest")
+    assert "CLI digest" in out and "newest published" in out, out
+    run_id = cli("schedules", "run", "cli digest")[0].strip()
+    wait_for(lambda: call("/runs/" + run_id)["status"] == "SUCCEEDED", "Expected the CLI's scheduled run")
+    assert call("/runs/" + run_id)["schedule_name"] == "CLI digest"
+    out, _ = cli("schedules", "show", "CLI digest")
+    assert f"run now  started {run_id[:8]}" in out, out
+    _, said = cli("schedules", "pause", "CLI digest")
+    listed = {s["name"]: s for s in json.loads(cli("schedules", "list", "--json")[0])}
+    assert "is paused" in said and listed["CLI digest"]["next_run_at"] is None, (said, listed)
+    cli("schedules", "resume", "CLI digest")
+    cli("schedules", "remove", "CLI digest")
+    cli("schedules", "show", "CLI digest", expect=2)
+
+    # Pausing and resuming a run that has not started yet.
+    compose("stop", "worker")
+    later = cli("run", "CLI agent", "--text", "later", "--no-wait")[0].strip()
+    _, said = cli("pause", later[:8])
+    assert "is paused" in said and call("/runs/" + later)["status"] == "PAUSED", said
+    out, _ = cli("runs", "--status", "paused")
+    assert later[:8] in out, out
+    _, said = cli("resume", later[:8])
+    assert "is queued" in said, said
+    compose("start", "worker")
+    wait_for(lambda: call("/runs/" + later)["status"] == "SUCCEEDED", "Expected the resumed run to finish")
+
     # The budget: every member reads it, administrators set and remove it.
     out, _ = cli("budget")
     assert "Budget      none" in out, out
@@ -132,4 +161,4 @@ def check_cli(base, run_path, developer, compose, sql):
     assert "Removed the budget" in said and call("/budget")["budget"] is None
     compose("stop", "worker", "publisher")
     print("CLI checks passed: login and saved credentials, agents, waiting runs with answers and exit codes, "
-          "approvals, watch, show, cancel, webhook management and the budget.", flush=True)
+          "approvals, watch, show, cancel, webhook management, schedules, pausing runs and the budget.", flush=True)

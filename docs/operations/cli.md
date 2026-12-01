@@ -1,6 +1,6 @@
 # Use AgentOS from the command line
 
-The `agentos` command runs agents and prints their answers, follows runs, reviews tool calls, and manages webhooks and the workspace budget. It suits scripts and CI jobs as well as a terminal. It needs Python 3.11 or later and installs no other packages.
+The `agentos` command runs and schedules agents and prints their answers, follows, pauses and resumes runs, reviews tool calls, and manages webhooks and the workspace budget. It suits scripts and CI jobs as well as a terminal. It needs Python 3.11 or later and installs no other packages.
 
 ## Install and log in
 
@@ -66,10 +66,32 @@ If a tool call needs review, `run` says so and how to approve it, then keeps wai
 agentos runs --status failed --limit 10
 agentos show 196f6a57 --steps
 agentos watch 196f6a57
+agentos pause 196f6a57
+agentos resume 196f6a57
 agentos cancel 196f6a57
 ```
 
-A run can be given by its first characters. `watch` follows a run to its end and prints the answer, like `run`. A dropped event stream is resumed after the last event seen.
+A run can be given by its first characters. `watch` follows a run to its end and prints the answer, like `run`. A dropped event stream is resumed after the last event seen. `pause` stops a queued run at once and a running one after its current step. `resume` continues it from its last checkpoint. [Pause and resume a run](schedules.md#pause-and-resume-a-run)
+
+## Schedule runs
+
+```powershell
+agentos schedules preview "0 9 * * 1-5" --tz Asia/Kolkata
+agentos schedules add "Morning digest" --agent "Support triage" --cron "0 9 * * 1-5" --tz Asia/Kolkata --text "Summarize yesterday"
+agentos schedules list
+agentos schedules show "Morning digest"
+agentos schedules run "Morning digest"
+agentos schedules pause "Morning digest"
+agentos schedules resume "Morning digest"
+agentos schedules remove "Morning digest"
+```
+
+```text
+SCHEDULE        WHEN               ZONE          NEXT RUN         LAST TIME                    ID
+Morning digest  Weekdays at 09:00  Asia/Kolkata  Dec 07 09:00:00  started 196f6a57 (succeeded)  35aa47ad
+```
+
+A schedule can be given by its name or its ID's first characters. `add` follows the agent's newest published version unless `--agent-version` pins one, and skips a time while the previous run is still active unless `--allow-overlap` is given. `show` lists what happened at recent times, and `run` starts one run now and prints its ID. Developers and administrators change schedules. [Schedule runs and pause them](schedules.md)
 
 ## Review tool calls
 

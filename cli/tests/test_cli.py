@@ -79,6 +79,9 @@ def api(tmp_path, monkeypatch):
         def do_PUT(self):
             self.handle_one("PUT")
 
+        def do_PATCH(self):
+            self.handle_one("PATCH")
+
         def log_message(self, *args):
             pass
 
@@ -290,3 +293,57 @@ def test_budget_remove_is_calm_when_none_is_set(api, capsys):
     api.route("DELETE", "/budget", {"error": {"code": "not_found", "message": "Resource not found."}}, 404)
     assert main(["budget", "remove"]) == 0
     assert "No budget is set" in capsys.readouterr().err
+
+
+def test_pause_and_resume_say_what_happens_next(api, capsys):
+    api.route("GET", f"/runs/{RUN_ID}", run("RUNNING"))
+    api.route("POST", f"/runs/{RUN_ID}/pause", run("PAUSE_REQUESTED"), 202)
+    assert main(["pause", RUN_ID]) == 0
+    assert "pauses after its current step" in capsys.readouterr().err
+    api.route("POST", f"/runs/{RUN_ID}/resume", run("QUEUED"))
+    assert main(["resume", RUN_ID]) == 0
+    assert "is queued. Follow it with: agentos watch 44444444" in capsys.readouterr().err
+
+
+SCHEDULE = {"id": "77777777-7777-4777-8777-777777777777", "name": "Morning digest", "agent_id": AGENT["id"],
+            "agent_name": "Support triage", "agent_version_id": None, "agent_version_number": None,
+            "cron": "0 9 * * 1-5", "timezone": "Asia/Kolkata", "description": "Weekdays at 09:00", "input": {},
+            "priority": 0, "overlap": "skip", "enabled": True, "next_run_at": "2026-12-07T03:30:00Z",
+            "last_fire": {"scheduled_for": "2026-12-04T03:30:00Z", "manual": False, "outcome": "skipped",
+                          "reason": "overlap", "run_id": None, "run_status": None, "created_at": "2026-12-04T03:30:01Z"}}
+
+
+def test_schedules_add_list_and_pause(api, capsys):
+    def created(body):
+        assert body == {"name": "Morning digest", "agent_id": AGENT["id"], "cron": "0 9 * * 1-5",
+                        "timezone": "Asia/Kolkata", "input": {"text": "Summarize"}, "overlap": "skip",
+                        "enabled": True}
+        return 201, SCHEDULE
+    api.route("POST", "/schedules", created)
+    assert main(["schedules", "add", "Morning digest", "--agent", "Support triage", "--cron", "0 9 * * 1-5",
+                 "--tz", "Asia/Kolkata", "--text", "Summarize"]) == 0
+    out = capsys.readouterr().out
+    assert "Weekdays at 09:00, Asia/Kolkata  [0 9 * * 1-5]" in out and "newest published" in out
+    assert "skipped: the previous run was still active" in out
+    api.route("GET", "/schedules", {"items": [SCHEDULE], "next_cursor": None})
+    assert main(["schedules", "list"]) == 0
+    rows = capsys.readouterr().out.splitlines()
+    assert rows[0].split()[:3] == ["SCHEDULE", "WHEN", "ZONE"] and "77777777" in rows[1]
+
+    def paused(body):
+        assert body == {"enabled": False}
+        return 200, {**SCHEDULE, "enabled": False, "next_run_at": None}
+    api.route("PATCH", f"/schedules/{SCHEDULE['id']}", paused)
+    assert main(["schedules", "pause", "morning DIGEST"]) == 0
+    out, err = capsys.readouterr()
+    assert "is paused" in err and "Next run    paused" in out
+    assert main(["schedules", "pause", "Evening digest"]) == 2
+
+
+def test_schedule_preview_prints_the_next_times(api, capsys):
+    api.route("GET", "/schedules/preview", {"cron": "*/15 * * * *", "timezone": "UTC", "description": "Every 15 minutes",
+                                            "next_runs": ["2026-12-01T10:15:00Z", "2026-12-01T10:30:00Z"]})
+    assert main(["schedules", "preview", "*/15 * * * *"]) == 0
+    assert capsys.readouterr().out.startswith("Every 15 minutes (UTC)\n")
+    query = [s[2] for s in api.seen if s[1].endswith("/schedules/preview")][-1]
+    assert query == {"cron": ["*/15 * * * *"], "timezone": ["UTC"]}

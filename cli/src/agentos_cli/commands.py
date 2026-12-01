@@ -1,4 +1,4 @@
-"""The agentos command: run agents, follow runs, review approvals, and manage webhooks and the budget.
+"""The agentos command: run and schedule agents, follow runs, review approvals, and manage webhooks and the budget.
 
 Results go to standard output and progress to standard error, so `agentos run ... > answer.txt` keeps
 only the answer. Exit codes: 0 the run succeeded or the command worked, 1 the run failed, timed out or
@@ -15,6 +15,7 @@ import socket
 import sys
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from urllib.parse import quote
 from time import monotonic, sleep
 
 from . import __version__, config
@@ -197,6 +198,8 @@ def follow(api: Api, run: dict, timeout: float | None) -> dict:
                 last = status
                 if status == "WAITING_FOR_APPROVAL":
                     waiting_note(api, run["id"])
+                elif status == "PAUSED":
+                    err(f"  Resume with: agentos resume {run['id']}")
             if status in TERMINAL:
                 break
         else:
@@ -333,6 +336,26 @@ def cancel(args) -> int:
     return OK
 
 
+def pause(args) -> int:
+    api = client(args)
+    current = find_run(api, args.run)
+    result = api.post(f"/runs/{current['id']}/pause")
+    if result["status"] == "PAUSE_REQUESTED":
+        err(f"Run {result['id']} pauses after its current step. Resume with: agentos resume {result['id'][:8]}")
+    else:
+        err(f"Run {result['id']} is paused. Resume with: agentos resume {result['id'][:8]}")
+    return OK
+
+
+def resume(args) -> int:
+    api = client(args)
+    current = find_run(api, args.run)
+    result = api.post(f"/runs/{current['id']}/resume")
+    err(f"Run {result['id']} is {result['status'].lower().replace('_', ' ')}. Follow it with: agentos watch "
+        f"{result['id'][:8]}")
+    return OK
+
+
 # Approvals -----------------------------------------------------------------------------------------
 
 
@@ -427,6 +450,114 @@ def webhooks(args) -> int:
         hook = find_webhook(api, args.webhook)
         api.call("DELETE", f"/webhooks/{hook['id']}")
         err(f"Removed webhook {hook['id']}.")
+    return OK
+
+
+# Schedules ------------------------------------------------------------------------------------------
+
+REASONS = {"overlap": "the previous run was still active", "version_unavailable": "no published version to run",
+           "budget_exhausted": "the monthly budget was used up", "quota_exceeded": "the pending run limit was reached"}
+
+
+def find_schedule(api: Api, reference: str) -> dict:
+    if UUID.match(reference):
+        return api.get(f"/schedules/{reference}")
+    everything = list(api.pages("/schedules"))
+    matches = [s for s in everything if s["name"].lower() == reference.lower()] or \
+        [s for s in everything if s["id"].startswith(reference.lower())]
+    if len(matches) != 1:
+        raise UsageError(f"{len(matches)} schedules match {reference!r}. Give its name or more of its ID.")
+    return matches[0]
+
+
+def fire_text(fire: dict | None) -> str:
+    if not fire:
+        return "not run yet"
+    if fire["outcome"] == "started":
+        return f"started {fire['run_id'][:8]} ({(fire.get('run_status') or '-').lower()})"
+    if fire["outcome"] == "missed":
+        return "missed"
+    return f"skipped: {REASONS.get(fire['reason'], fire['reason'])}"
+
+
+def schedule_input(args) -> dict:
+    if args.text is None and args.input is None and args.input_file is None:
+        return {}
+    return run_input(args)
+
+
+def show_schedule(schedule: dict) -> None:
+    version = f"version {schedule['agent_version_number']}" if schedule["agent_version_id"] else "newest published"
+    print(f"Schedule    {schedule['name']} ({schedule['id']})")
+    print(f"When        {schedule['description']}, {schedule['timezone']}  [{schedule['cron']}]")
+    print(f"Agent       {schedule['agent_name']}, {version}")
+    print(f"Input       {json.dumps(schedule['input'], ensure_ascii=False)}")
+    print(f"Overlap     {'allowed' if schedule['overlap'] == 'allow' else 'skip a time while a run is active'}")
+    print(f"Next run    {when(schedule['next_run_at']) if schedule['next_run_at'] else 'paused'}")
+    print(f"Last time   {fire_text(schedule['last_fire'])}")
+
+
+def schedules(args) -> int:
+    api = client(args)
+    action = args.schedule_command
+    if action == "list":
+        items = list(api.pages("/schedules"))
+        if args.json:
+            emit(items)
+            return OK
+        table(["SCHEDULE", "WHEN", "ZONE", "NEXT RUN", "LAST TIME", "ID"],
+              [[s["name"], s["description"], s["timezone"], when(s["next_run_at"]) if s["next_run_at"] else "paused",
+                fire_text(s["last_fire"]), s["id"][:8]] for s in items],
+              "No schedules yet. Add one with: agentos schedules add NAME --agent AGENT --cron EXPR")
+        return OK
+    if action == "preview":
+        query = f"/schedules/preview?cron={quote(args.cron)}&timezone={quote(args.tz)}"
+        preview = api.get(query)
+        if args.json:
+            emit(preview)
+            return OK
+        print(f"{preview['description']} ({preview['timezone']})")
+        for moment in preview["next_runs"]:
+            print(f"  {when(moment)}")
+        return OK
+    if action == "add":
+        agent = find_agent(api, args.agent)
+        if agent is None:
+            raise UsageError(f"No agent has the ID {args.agent}.")
+        body = {"name": args.name, "agent_id": agent["id"], "cron": args.cron, "timezone": args.tz,
+                "input": schedule_input(args), "overlap": "allow" if args.allow_overlap else "skip",
+                "enabled": not args.paused}
+        if args.agent_version:
+            body["agent_version_id"] = args.agent_version
+        created = api.post("/schedules", body)
+        err(f"Added schedule {created['id']}.")
+        result = created
+    else:
+        schedule = find_schedule(api, args.schedule)
+        path = f"/schedules/{schedule['id']}"
+        if action == "show":
+            result = schedule
+            if not args.json:
+                show_schedule(schedule)
+                for fire in api.get(path + "/fires", limit=args.limit)["items"]:
+                    print(f"  {when(fire['scheduled_for'])}  {'run now  ' if fire['manual'] else ''}{fire_text(fire)}")
+                return OK
+        elif action in ("pause", "resume"):
+            result = api.call("PATCH", path, {"enabled": action == "resume"})
+            err(f"Schedule {result['name']} is {'active' if result['enabled'] else 'paused'}.")
+        elif action == "run":
+            run = api.post(path + "/run")
+            err(f"Started run {run['id']} from {schedule['name']}. Follow it with: agentos watch {run['id'][:8]}")
+            print(run["id"])
+            return OK
+        else:
+            api.call("DELETE", path)
+            err(f"Removed schedule {schedule['name']}. Its runs remain.")
+            return OK
+    if args.json:
+        emit(result)
+    else:
+        show_schedule(result)
     return OK
 
 
@@ -600,8 +731,9 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument("--timeout", type=float, help="stop waiting after this many seconds (exit 4)")
 
     sub = command("runs", runs, "List recent runs, newest first.")
-    sub.add_argument("--status", choices=["queued", "running", "waiting_for_approval", "retry_wait", "succeeded",
-                                          "failed", "timed_out", "cancelled", "cancel_requested", "created"])
+    sub.add_argument("--status", choices=["queued", "running", "waiting_for_approval", "retry_wait", "paused",
+                                          "pause_requested", "succeeded", "failed", "timed_out", "cancelled",
+                                          "cancel_requested", "created"])
     sub.add_argument("--agent", help="only this agent's runs, by name or ID")
     sub.add_argument("--search", help="run ID prefix or part of an agent name")
     sub.add_argument("--limit", type=int, default=20)
@@ -611,6 +743,10 @@ def parser() -> argparse.ArgumentParser:
     sub.add_argument("--steps", action="store_true", help="also list the run's model and tool steps")
 
     sub = command("cancel", cancel, "Cancel a run.", False)
+    sub.add_argument("run", help="run ID or its first characters")
+    sub = command("pause", pause, "Pause a run. A running one pauses after its current step.", False)
+    sub.add_argument("run", help="run ID or its first characters")
+    sub = command("resume", resume, "Resume a paused run from its last checkpoint.", False)
     sub.add_argument("run", help="run ID or its first characters")
 
     sub = command("approvals", approvals, "List tool calls waiting for review.")
@@ -638,6 +774,32 @@ def parser() -> argparse.ArgumentParser:
             action.add_argument("--limit", type=int, default=20)
         if name == "rotate":
             action.add_argument("--now", action="store_true", help="stop signing with the previous secret at once")
+
+    plans = command("schedules", schedules, "Run agents on a schedule: list, add, show, pause, resume, run or remove.")
+    actions = plans.add_subparsers(dest="schedule_command", metavar="ACTION", required=True)
+    actions.add_parser("list", help="list schedules with their next and last times", parents=[listing])
+    preview = actions.add_parser("preview", help="describe a cron expression and its next times", parents=[listing])
+    preview.add_argument("cron", help='five fields, such as "0 9 * * 1-5"')
+    preview.add_argument("--tz", default="UTC", help="IANA time zone, such as Asia/Kolkata (default UTC)")
+    add = actions.add_parser("add", help="add a schedule for an agent", parents=[listing])
+    add.add_argument("name")
+    add.add_argument("--agent", required=True, help="agent name or ID")
+    add.add_argument("--cron", required=True, help='five fields, such as "0 9 * * 1-5" for weekdays at 09:00')
+    add.add_argument("--tz", default="UTC", help="IANA time zone, such as Asia/Kolkata (default UTC)")
+    add.add_argument("--agent-version", metavar="ID", help="pin this version instead of following the newest one")
+    add.add_argument("--allow-overlap", action="store_true", help="start a run even while the previous one is active")
+    add.add_argument("--paused", action="store_true", help="add it paused")
+    given = add.add_argument_group("input (choose one, default {})")
+    given.add_argument("--text", help='send {"text": TEXT} as the input')
+    given.add_argument("--input", help="send this JSON object as the input")
+    given.add_argument("--input-file", metavar="PATH", help="send the JSON object in this file, or - for standard input")
+    for name, text in (("show", "show a schedule and what happened at its recent times"),
+                       ("pause", "stop starting runs"), ("resume", "start runs again from now"),
+                       ("run", "start one run now and print its ID"), ("remove", "delete a schedule; its runs remain")):
+        action = actions.add_parser(name, help=text, parents=[listing if name in ("show", "pause", "resume") else common])
+        action.add_argument("schedule", help="schedule name, ID or the ID's first characters")
+        if name == "show":
+            action.add_argument("--limit", type=int, default=10, help="how many recent times to list")
 
     sub = command("budget", budget, "Show this month's spending and the workspace budget, or set it (administrators).")
     actions = sub.add_subparsers(dest="budget_command", metavar="ACTION")
