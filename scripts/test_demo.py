@@ -84,3 +84,13 @@ def test_the_demo_schedule_is_reused_or_added_for_the_receipt_agent():
     assert added.posted == [("POST", "/schedules", {**SCHEDULE, "agent_id": "agent-1"})]
     kept = FakeApi([{"name": "Weekday receipt", "id": "old"}])
     assert ensure_schedule(kept, "agent-1")["id"] == "old" and kept.posted == []
+
+
+def test_demo_agents_tell_the_router_what_they_do():
+    from demo import EARLIER_DESCRIPTIONS, ask_prompt, real_model_agent
+    with_weather, without = real_model_agent("m", weather=True), real_model_agent("m")
+    assert "weather" in with_weather["description"] and "weather" not in without["description"]
+    # A description an earlier demo wrote is replaced. One somebody wrote is not in this set, so it is kept.
+    assert with_weather["description"] not in EARLIER_DESCRIPTIONS
+    assert ask_prompt(True) == "What's the weather in Tokyo right now?"
+    assert "17 * 23" in ask_prompt(False)

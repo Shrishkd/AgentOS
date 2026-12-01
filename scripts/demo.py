@@ -1,11 +1,12 @@
 """Set up a ready-to-explore AgentOS workspace on the running local Compose stack.
 
-    python scripts/demo.py           Tenant, admin token, tools, sample agents, runs and a schedule
+    python scripts/demo.py           Tenant, admin token, tools, sample agents, runs, a schedule and a request
     python scripts/demo.py token     A fresh local token for the same tenant
     python scripts/demo.py --copy    Also copy the token to the clipboard
 
 Run it from any directory after `docker compose up -d --build --wait`. It is safe to
 repeat: the tenant, membership, tools, agents and schedule are reused, and each run adds new runs.
+With a real model, it also asks the router a question in plain language.
 Requires Python 3.12+ and Docker Compose. Uses only the standard library.
 """
 import argparse
@@ -86,6 +87,15 @@ WEATHER_AGENT = {
 }
 
 
+# Descriptions earlier demos gave. The router reads descriptions, so these are replaced with clearer ones,
+# but a description someone wrote themselves is kept.
+EARLIER_DESCRIPTIONS = {"A real model that decides which granted tool each step needs."}
+
+
+def ask_prompt(weather: bool) -> str:
+    return "What's the weather in Tokyo right now?" if weather else "What is 17 * 23, and what time is it in Tokyo?"
+
+
 def real_model_agent(model: str, weather: bool = False) -> dict:
     tools = ["calculator", "text_length", "current_time"] + (["weather_now"] if weather else [])
     runs = [{"request": "Use the calculator tool to compute 17 * 23."},
@@ -95,7 +105,8 @@ def real_model_agent(model: str, weather: bool = False) -> dict:
         runs.append({"request": "Use the weather_now tool: what is the weather in Tokyo right now?"})
     return {
         "name": f"Demo assistant ({model})"[:128],
-        "description": "A real model that decides which granted tool each step needs.",
+        "description": ("Answers everyday questions with a calculator, a character counter and world clocks"
+                        + (", and reports the current weather anywhere." if weather else ".")),
         "version": {"instructions": ("You are a helpful assistant. Use the granted tools when they help. "
                                      "After a tool responds, answer with the result in one short sentence."),
                     "provider": "openai-compatible", "model": model, "tools": tools, "per_turn": 3},
@@ -261,6 +272,8 @@ def ensure_agent(api: Api, spec: dict, tools: dict[str, str], agents: dict[str, 
     """Reuse the named agent and a matching published version, or create them."""
     agent = agents.get(spec["name"]) or api.ok("POST", "/agents", {"name": spec["name"],
                                                                    "description": spec["description"]})
+    if agent["description"] in EARLIER_DESCRIPTIONS and agent["description"] != spec["description"]:
+        agent = api.ok("PATCH", f"/agents/{agent['id']}", {"description": spec["description"]})
     wanted = spec["version"]
     grants = sorted(tools[name] for name in wanted["tools"])
     versions = f"/agents/{agent['id']}/versions"
@@ -283,6 +296,18 @@ def settle(api: Api, runs: list[dict], seconds: float) -> None:
         for run in runs:
             if run["status"] not in TERMINAL:
                 run["status"] = api.ok("GET", f"/runs/{run['id']}")["status"]
+
+
+def ask(api: Api, prompt: str, seconds: float = 45) -> dict | None:
+    """Ask in plain language and wait until a worker routes the request to an agent."""
+    status, route = api.call("POST", "/routes", {"prompt": prompt}, key=str(uuid4()))
+    if status not in (200, 202):
+        return None
+    deadline = monotonic() + seconds
+    while route["status"] == "pending" and monotonic() < deadline:
+        sleep(1)
+        route = api.ok("GET", f"/routes/{route['id']}")
+    return route
 
 
 def copy_to_clipboard(text: str) -> bool:
@@ -334,6 +359,7 @@ def main() -> None:
     real_model = False
     tools = {}
     schedule = None
+    route = None
     if args.command == "setup":
         tools = install_tools(api)
         tools.update(define_http_tools(api))
@@ -351,6 +377,10 @@ def main() -> None:
             for body in [] if args.no_runs else spec["runs"]:
                 run = api.ok("POST", "/runs", {"agent_version_id": version_id, "input": body}, key=str(uuid4()))
                 runs.append({"agent": spec["name"], "id": run["id"], "status": run["status"]})
+        if real_model and not args.no_runs:
+            route = ask(api, ask_prompt("weather_now" in tools))
+            if route and route["run_id"]:
+                runs.append({"agent": route["agent_name"], "id": route["run_id"], "status": "QUEUED"})
         settle(api, runs, 25)
 
     expiry = token_expiry(api.token)
@@ -376,6 +406,14 @@ def main() -> None:
         for run in runs:
             note = "  <- approve it in the Approvals inbox" if run["status"] == "WAITING_FOR_APPROVAL" else ""
             print(f"  {run['agent']:<{width}}  {run['status'].lower():<21} {args.url}/runs/{run['id']}{note}")
+    if route:
+        print()
+        print(f"  Asked      {route['prompt']}")
+        if route["agent_name"]:
+            print(f"             The router chose {route['agent_name']}: {route['reason']}")
+        else:
+            print(f"             {route['reason'] or 'The router is still choosing an agent.'}")
+        print(f"             {args.url}/ask?route={route['id']}")
     if args.command == "setup" and not any(name.startswith("deepwiki_") for name in tools):
         print()
         print(f"  The DeepWiki MCP server was not connected. Allow {DEEPWIKI_HOST} in AGENTOS_TOOL_HOSTS to add it.")
@@ -393,6 +431,8 @@ def main() -> None:
     print("  Or use the command line (pip install ./cli once):")
     print(f"    agentos login --url {args.url} --tenant {api.tenant}")
     print("    " + cli_example(agents_made))
+    if real_model:
+        print(f'    agentos ask "{ask_prompt("weather_now" in tools)}"   let the router choose the agent')
     print("    agentos listen      receive signed webhooks here as runs finish")
     print()
 
