@@ -110,6 +110,9 @@ class Run(BaseModel):
     retry_at: datetime | None
     agent_id: UUID | None = None
     agent_name: str | None = None
+    # Set when a schedule started the run. Both are null for other runs and once the schedule is deleted.
+    schedule_id: UUID | None = None
+    schedule_name: str | None = None
 
 
 T = TypeVar("T")
