@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   ListTree,
   LogOut,
+  MessageSquareText,
   Moon,
   Plug,
   Settings2,
@@ -31,6 +32,7 @@ import { BudgetBanner } from "./Budget";
 import { Tools } from "./Tools";
 import { Webhooks } from "./Webhooks";
 import { Schedules } from "./Schedules";
+import { Ask } from "./Ask";
 import { navigate, request, tokenSecondsLeft, useResource, type Session, type Workspace } from "./api";
 import { Heading, Panel, useAction } from "./ui";
 import "@fontsource-variable/inter/wght.css";
@@ -39,6 +41,7 @@ import "./workspace.css";
 
 const routes = [
   { path: "/", label: "Overview", icon: LayoutDashboard },
+  { path: "/ask", label: "Ask", icon: MessageSquareText },
   { path: "/agents", label: "Agents", icon: Boxes },
   { path: "/runs", label: "Runs", icon: ListTree },
   { path: "/schedules", label: "Schedules", icon: CalendarClock },
@@ -324,6 +327,7 @@ function App() {
   else if (base === "/tools") page = <Tools session={session} />;
   else if (base === "/webhooks") page = <Webhooks session={session} />;
   else if (base === "/schedules") page = <Schedules session={session} />;
+  else if (base === "/ask") page = <Ask session={session} />;
   else page = <Overview session={session} />;
   return (
     <div

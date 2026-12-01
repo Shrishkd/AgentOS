@@ -11,6 +11,7 @@ import {
   time,
   usePages,
   useResource,
+  type Route,
   type Run,
   type Session,
   type Usage,
@@ -356,7 +357,7 @@ function Calls({ s, path }: { s: Session; path: string }) {
 // A running run pauses after its current step. A run waiting for a reviewer is already stopped.
 const PAUSABLE = ["QUEUED", "RUNNING", "RETRY_WAIT"];
 
-function Outcome({ run, waited }: { run: Run; waited: number }) {
+export function Outcome({ run, waited }: { run: Run; waited: number }) {
   const output = run.output as { answer?: unknown } | null;
   if (run.status === "SUCCEEDED")
     return (
@@ -427,6 +428,27 @@ function Outcome({ run, waited }: { run: Run; waited: number }) {
   return null;
 }
 
+/** The request this run answers, when the router chose its agent. */
+function Routed({ s, id }: { s: Session; id: string }) {
+  const q = useResource<Route>(s, "/routes/" + id, false),
+    route = q.data;
+  if (!route) return null;
+  return (
+    <>
+      <dt>Requested as</dt>
+      <dd className="preserve">{route.prompt}</dd>
+      <dt>Chosen by the router</dt>
+      <dd>
+        {route.method === "model" ? "The model " + (route.model ?? "") : "Matching words"}
+        {route.reason ? ": " + route.reason : ""}{" "}
+        <a className="text-link" href={"/ask?route=" + route.id}>
+          View the request
+        </a>
+      </dd>
+    </>
+  );
+}
+
 export function RunDetail({ session: s, id }: { session: Session; id: string }) {
   const path = "/runs/" + id,
     q = useResource<Run>(s, path, 3000),
@@ -466,6 +488,7 @@ export function RunDetail({ session: s, id }: { session: Session; id: string }) 
               )}
               <dt>Agent version</dt>
               <dd>{r.agent_version_id}</dd>
+              {r.route_id && <Routed s={s} id={r.route_id} />}
               {r.schedule_id && (
                 <>
                   <dt>Started by schedule</dt>

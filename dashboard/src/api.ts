@@ -22,6 +22,8 @@ export interface Agent {
   id: string;
   name: string;
   description: string;
+  /** Whether the router may choose this agent for requests in plain language. */
+  routable: boolean;
   created_at: string;
 }
 export interface Version {
@@ -56,6 +58,58 @@ export interface Run {
   /** The schedule that started the run, while it exists. */
   schedule_id?: string | null;
   schedule_name?: string | null;
+  /** The request the router chose this run's agent for. */
+  route_id?: string | null;
+}
+/** An agent the router could choose from. score is set when matching words decided. */
+export interface RouteCandidate {
+  agent_id: string;
+  name: string;
+  version_id: string;
+  version: number;
+  score: number | null;
+}
+/** A request in plain language and what became of it. */
+export interface Route {
+  id: string;
+  status: "pending" | "routed" | "unmatched" | "failed";
+  prompt: string;
+  priority: number;
+  /** model: the worker's model chose. keywords: words matched, because no model could choose. */
+  method: "model" | "keywords" | null;
+  agent_id: string | null;
+  agent_name: string | null;
+  agent_version_id: string | null;
+  agent_version_number: number | null;
+  run_id: string | null;
+  run_status: string | null;
+  reason: string | null;
+  failure: string | null;
+  candidates: RouteCandidate[];
+  /** The routing model call, if one was made. It counts toward the workspace budget. */
+  model: string | null;
+  usage_status: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  estimated_cost: string | null;
+  model_error: string | null;
+  created_at: string;
+  decided_at: string | null;
+}
+export type RoutingProblem = "routing_off" | "no_published_version" | "structured_input" | "model_unserved";
+/** An agent, and whether the router can choose it now. */
+export interface RoutingAgent {
+  agent_id: string;
+  name: string;
+  description: string;
+  routable: boolean;
+  version_id: string | null;
+  version_number: number | null;
+  provider: string | null;
+  model: string | null;
+  tools: string[];
+  eligible: boolean;
+  problem: RoutingProblem | null;
 }
 export interface Usage {
   input_tokens: number;
@@ -346,11 +400,16 @@ export async function request<T>(
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
-export function useResource<T>(s: Session, path: string, interval: number | false = 10000) {
+/** interval may depend on the latest data, for example to stop polling once something has finished. */
+export function useResource<T>(
+  s: Session,
+  path: string,
+  interval: number | false | ((data: T | undefined) => number | false) = 10000,
+) {
   return useQuery({
     queryKey: [s.key, path],
     queryFn: ({ signal }) => request<T>(s, path, { signal }),
-    refetchInterval: interval,
+    refetchInterval: typeof interval === "function" ? (query) => interval(query.state.data) : interval,
     retry: false,
   });
 }

@@ -1,5 +1,5 @@
 /** User-facing guidance: providers, example inputs and plain-language failure explanations. */
-import type { SchemaProperty, ToolDefinition } from "./api";
+import type { RoutingProblem, SchemaProperty, ToolDefinition } from "./api";
 
 export type Provider = "mock" | "builtin" | "openai-compatible";
 
@@ -123,7 +123,8 @@ const FAILURES: Record<string, string> = {
   cost_budget_exhausted: "The version's cost limit would be exceeded. Raise the cost limit.",
   deadline_elapsed: "The run reached its time limit. Raise the version's timeout.",
   token_budget_exhausted: "The version's token limit was used up. Raise the token limit.",
-  step_limit_exceeded: "The agent needed more model and tool steps than the version allows. Raise the step limit.",
+  step_limit_exceeded:
+    "The agent needed more model and tool steps than the version allows. Each tool call and each model turn is a step, so one tool call takes three. Raise the step limit.",
   pricing_unavailable:
     "The version has a cost limit, or the workspace budget stops spending at its limit, but the worker has no token prices configured.",
   workspace_budget_exhausted:
@@ -178,6 +179,25 @@ const FAILURES: Record<string, string> = {
     "The worker could not open the signing secret, for example after the key pair changed. Rotate the secret.",
   webhook_disabled: "The webhook was paused or stopped when this event was due, so it was not sent.",
   inconsistent_step_history: "The saved step history is inconsistent, so the run stopped instead of guessing.",
+};
+
+/** Why the router cannot choose an agent now. */
+export const ROUTING_PROBLEMS: Record<RoutingProblem, string> = {
+  routing_off: "Routing is turned off for this agent.",
+  no_published_version: "It has no published version yet.",
+  structured_input:
+    "Its newest published version uses the mock or built-in provider, which take structured input rather than requests in words.",
+  model_unserved: "No healthy worker serves its model.",
+};
+
+/** Why a request started no run. */
+export const ROUTE_FAILURES: Record<string, string> = {
+  no_agents: "No agent could take the request when a worker looked at it.",
+  budget_exhausted: "The workspace's monthly budget is used up and stops real-model runs until it resets.",
+  quota_exceeded: "The workspace's pending run limit was reached. Try again when runs have finished.",
+  version_unavailable: "The chosen version was deactivated before its run could start.",
+  expired: "No worker picked the request up within 10 minutes, so it was not started late.",
+  routing_attempts_exhausted: "Workers stopped while routing this request three times.",
 };
 
 export function explainFailure(code: string | null | undefined): string | null {
