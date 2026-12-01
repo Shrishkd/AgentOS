@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import fcntl
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,6 +18,7 @@ from .providers import TOOL_DEFINITION, compact
 from .tool_catalog import CATALOG
 
 LOCAL_ISSUER = "urn:agentos:local"
+TOKEN_MINUTES = "AGENTOS_LOCAL_TOKEN_MINUTES"
 
 
 def write_atomic(path: Path, data: bytes, mode: int) -> None:
@@ -29,16 +29,24 @@ def write_atomic(path: Path, data: bytes, mode: int) -> None:
     temporary.replace(path)
 
 
-def issue_token(subject: str) -> str:
-    setting = "AGENTOS_LOCAL_TOKEN_MINUTES"
-    now = datetime.now(UTC)
+def token_expiry(now: datetime, environ=os.environ) -> datetime:
+    """When a local token issued now expires: after AGENTOS_LOCAL_TOKEN_MINUTES, or 30 minutes when that is
+    unset or empty. 480 gives eight-hour tokens."""
     try:
-        minutes = int(os.environ.get(setting, "30"))
+        minutes = int(environ.get(TOKEN_MINUTES) or "30")
         if minutes < 1:
             raise ValueError
-        expires = now + timedelta(minutes=minutes)
+        return now + timedelta(minutes=minutes)
     except (ValueError, OverflowError):
-        raise SystemExit(f"{setting} must be a positive whole number of minutes within the supported date range.") from None
+        raise SystemExit(f"{TOKEN_MINUTES} must be a positive whole number of minutes within the supported date "
+                         "range.") from None
+
+
+def issue_token(subject: str) -> str:
+    import fcntl  # Linux only, like the operator's container. Imported here so the module loads anywhere.
+
+    now = datetime.now(UTC)
+    expires = token_expiry(now)
     private = Path("/keys/private/issuer.pem")
     public = Path("/keys/public/issuer.pem")
     with private.with_suffix(".lock").open("a") as lock:
