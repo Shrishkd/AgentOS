@@ -28,3 +28,17 @@ Phases 0–10 are implemented. The deployment drill restores a running task into
 The outbox row starts in Phase 2 and its publisher in Phase 3 because a runnable distributed worker needs a reliable enqueue path. Phase 5 proves that path under failure. Authentication and tenant constraints arrive alongside the first tenant-owned data. Keep database migrations with the features that introduce each table.
 
 Phase 1's handoff is one documented Compose command that starts all foundation services on a clean machine with Docker, plus CI evidence of a healthy stack. [Deployment design](architecture/deployment.md)
+
+## Added after phase 10
+
+Each increment below has a guide and an end-to-end check in `scripts/check_foundation.py`, and most have a browser test in `dashboard/tests`.
+
+| Increment | Work and evidence |
+| --- | --- |
+| Several tool calls per turn | A version allows up to eight tool calls per model turn, each a durable step with its own checkpoint. Adds the `current_time` and `wikipedia_summary` built-in tools. [Model runtime](operations/model-runtime.md#several-tool-calls-in-one-turn) · `check_models.py` |
+| Workspace HTTP tools | Administrators define versioned tools for allowed hosts, with typed inputs, private-address refusal and approval for writes, which are sent at most once. [Define an HTTP tool](operations/http-tools.md) · `check_http_tools.py` |
+| Workspace secrets | Credentials are sealed to the workers' key, so the API can store a secret but never read it, and workers redact its echoes. [Define an HTTP tool](operations/http-tools.md) · `check_secrets.py` |
+| MCP tool servers | Workers discover a remote server's tools in both protocol eras, and administrators add them as versioned tools. [Connect an MCP server](operations/mcp-servers.md) · `check_mcp.py` |
+| Webhooks and the CLI | Signed Standard Webhooks deliveries with retries and secret rotation, and the `agentos` command for runs, approvals, webhooks and `listen`. [Receive webhooks](operations/webhooks.md) · [Use the command line](operations/cli.md) · `check_webhooks.py` · `check_cli.py` |
+| Workspace budgets | A monthly limit with alerts as webhooks, and an optional stop that refuses real-model runs and caps each call's reservation. [Set a monthly budget](operations/budgets.md) · `check_budgets.py` |
+| Schedules and pausing | Cron schedules in IANA time zones start one run per time, and runs pause at a step boundary and resume from their checkpoint. [Schedule runs and pause them](operations/schedules.md) · `check_schedules.py` |
