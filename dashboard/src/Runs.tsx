@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, CircleCheck, Clock3, Search, ShieldAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, CirclePause, Clock3, Pause, Play, Search, ShieldAlert } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
+  TERMINAL,
   canWrite,
   money,
   request,
@@ -352,6 +353,9 @@ function Calls({ s, path }: { s: Session; path: string }) {
   );
 }
 
+// A running run pauses after its current step. A run waiting for a reviewer is already stopped.
+const PAUSABLE = ["QUEUED", "RUNNING", "RETRY_WAIT"];
+
 function Outcome({ run, waited }: { run: Run; waited: number }) {
   const output = run.output as { answer?: unknown } | null;
   if (run.status === "SUCCEEDED")
@@ -393,6 +397,20 @@ function Outcome({ run, waited }: { run: Run; waited: number }) {
         </div>
       </section>
     );
+  if (run.status === "PAUSED" || run.status === "PAUSE_REQUESTED")
+    return (
+      <section className="outcome paused" aria-label="Run outcome">
+        <CirclePause size={22} />
+        <div>
+          <strong>{run.status === "PAUSED" ? "Paused" : "Pausing after the current step"}</strong>
+          <p>
+            {run.status === "PAUSED"
+              ? "The run keeps its completed steps and continues from its last checkpoint when resumed. Its deadline still applies."
+              : "The worker finishes the step in progress, then releases the run."}
+          </p>
+        </div>
+      </section>
+    );
   if (run.status === "QUEUED" && waited > 15)
     return (
       <section className="outcome wait" aria-label="Run outcome">
@@ -418,6 +436,11 @@ export function RunDetail({ session: s, id }: { session: Session; id: string }) 
     action = useAction(),
     r = q.data,
     d = diag.data;
+  const act = (suffix: string) =>
+    void action.perform(async () => {
+      await request(s, path + suffix, { method: "POST" });
+      await q.refetch();
+    });
   return (
     <>
       <a className="back" href="/runs">
@@ -443,6 +466,16 @@ export function RunDetail({ session: s, id }: { session: Session; id: string }) 
               )}
               <dt>Agent version</dt>
               <dd>{r.agent_version_id}</dd>
+              {r.schedule_id && (
+                <>
+                  <dt>Started by schedule</dt>
+                  <dd>
+                    <a className="text-link" href="/schedules">
+                      {r.schedule_name}
+                    </a>
+                  </dd>
+                </>
+              )}
               <dt>Started</dt>
               <dd>{time(r.created_at)}</dd>
               {d && (
@@ -493,21 +526,23 @@ export function RunDetail({ session: s, id }: { session: Session; id: string }) 
             </dl>
             <ResultState query={diag} />
             <ResultState query={u} />
-            {canWrite(s) &&
-              !["CANCELLED", "FAILED", "TIMED_OUT", "SUCCEEDED", "CANCEL_REQUESTED"].includes(r.status) && (
-                <button
-                  className="refresh more"
-                  disabled={action.busy}
-                  onClick={() =>
-                    void action.perform(async () => {
-                      await request(s, path + "/cancel", { method: "POST" });
-                      await q.refetch();
-                    })
-                  }
-                >
+            {canWrite(s) && ![...TERMINAL, "CANCEL_REQUESTED"].includes(r.status) && (
+              <div className="actions run-actions">
+                {PAUSABLE.includes(r.status) && (
+                  <button className="refresh" disabled={action.busy} onClick={() => act("/pause")}>
+                    <Pause size={15} /> Pause
+                  </button>
+                )}
+                {["PAUSED", "PAUSE_REQUESTED"].includes(r.status) && (
+                  <button className="refresh" disabled={action.busy} onClick={() => act("/resume")}>
+                    <Play size={15} /> Resume
+                  </button>
+                )}
+                <button className="refresh" disabled={action.busy} onClick={() => act("/cancel")}>
                   Cancel run
                 </button>
-              )}
+              </div>
+            )}
             {action.error}
           </Panel>
           <div className="tabs" aria-label="Run detail views">

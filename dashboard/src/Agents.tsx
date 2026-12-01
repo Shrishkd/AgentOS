@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Check, CircleAlert, Globe, Play, Plug, Plus, ShieldAlert, Wrench } from "lucide-react";
+import { CalendarClock, Check, CircleAlert, Globe, Play, Plug, Plus, ShieldAlert, Wrench } from "lucide-react";
 import {
   canWrite,
   latestTools,
@@ -493,10 +493,17 @@ export function AgentDetail({ session: s, id }: { session: Session; id: string }
       </a>
       <Heading title={q.data?.name ?? "Agent configuration"}>
         {canWrite(s) && q.data && (
-          <button className="primary" onClick={() => setCreating(true)}>
-            <Plus size={16} />
-            New version
-          </button>
+          <div className="heading-actions">
+            {runnable && (
+              <a className="refresh" href={"/schedules?agent=" + id}>
+                <CalendarClock size={16} /> Schedule runs
+              </a>
+            )}
+            <button className="primary" onClick={() => setCreating(true)}>
+              <Plus size={16} />
+              New version
+            </button>
+          </div>
         )}
       </Heading>
       <ResultState query={q} />

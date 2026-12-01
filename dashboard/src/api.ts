@@ -53,6 +53,9 @@ export interface Run {
   retry_at: string | null;
   agent_id?: string | null;
   agent_name?: string | null;
+  /** The schedule that started the run, while it exists. */
+  schedule_id?: string | null;
+  schedule_name?: string | null;
 }
 export interface Usage {
   input_tokens: number;
@@ -142,6 +145,47 @@ export type WebhookEvent =
   | "run.waiting_for_approval"
   | "budget.threshold_reached"
   | "budget.limit_reached";
+/** What happened at one scheduled time: a started run, or why none started. */
+export interface ScheduleFire {
+  id?: string;
+  scheduled_for: string;
+  /** True for a run started with Run now. */
+  manual: boolean;
+  outcome: "started" | "skipped" | "missed";
+  reason: "overlap" | "version_unavailable" | "budget_exhausted" | "quota_exceeded" | null;
+  run_id: string | null;
+  run_status: string | null;
+  created_at: string;
+}
+/** Runs an agent on a five-field cron expression in an IANA time zone. */
+export interface Schedule {
+  id: string;
+  name: string;
+  agent_id: string;
+  agent_name: string;
+  /** Null follows the agent's newest published version at each run. */
+  agent_version_id: string | null;
+  agent_version_number: number | null;
+  cron: string;
+  timezone: string;
+  /** The cron expression in words, without the time zone. */
+  description: string;
+  input: Record<string, unknown>;
+  priority: number;
+  overlap: "skip" | "allow";
+  enabled: boolean;
+  /** Null while the schedule is paused. */
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+  last_fire: ScheduleFire | null;
+}
+export interface SchedulePreview {
+  cron: string;
+  timezone: string;
+  description: string;
+  next_runs: string[];
+}
 /** The workspace budget an administrator set. Amounts are decimal strings in USD. */
 export interface BudgetSettings {
   monthly_limit_usd: string;
@@ -258,6 +302,8 @@ export const states = [
   "RUNNING",
   "WAITING_FOR_APPROVAL",
   "RETRY_WAIT",
+  "PAUSE_REQUESTED",
+  "PAUSED",
   "CANCEL_REQUESTED",
   "SUCCEEDED",
   "FAILED",

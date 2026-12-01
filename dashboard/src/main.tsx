@@ -6,6 +6,7 @@ import {
   Blocks,
   BookOpen,
   Boxes,
+  CalendarClock,
   ChartNoAxesCombined,
   ClipboardCheck,
   Cpu,
@@ -29,6 +30,7 @@ import { Analytics, Overview, Workers } from "./Operations";
 import { BudgetBanner } from "./Budget";
 import { Tools } from "./Tools";
 import { Webhooks } from "./Webhooks";
+import { Schedules } from "./Schedules";
 import { navigate, request, tokenSecondsLeft, useResource, type Session, type Workspace } from "./api";
 import { Heading, Panel, useAction } from "./ui";
 import "@fontsource-variable/inter/wght.css";
@@ -39,6 +41,7 @@ const routes = [
   { path: "/", label: "Overview", icon: LayoutDashboard },
   { path: "/agents", label: "Agents", icon: Boxes },
   { path: "/runs", label: "Runs", icon: ListTree },
+  { path: "/schedules", label: "Schedules", icon: CalendarClock },
   { path: "/approvals", label: "Approvals", icon: ClipboardCheck },
   { path: "/tools", label: "Tools", icon: Wrench },
   { path: "/webhooks", label: "Webhooks", icon: Webhook },
@@ -320,6 +323,7 @@ function App() {
   else if (base === "/approvals") page = <Approvals session={session} />;
   else if (base === "/tools") page = <Tools session={session} />;
   else if (base === "/webhooks") page = <Webhooks session={session} />;
+  else if (base === "/schedules") page = <Schedules session={session} />;
   else page = <Overview session={session} />;
   return (
     <div

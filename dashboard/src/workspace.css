@@ -1657,11 +1657,13 @@ td summary {
   color: var(--muted);
 }
 /* Webhook states are sentences, such as Stopped by receiver. */
-.webhook .state {
+.webhook .state,
+.schedule .tool-card-head .state {
   text-transform: none;
 }
-/* A description is prose, unlike the tool names these card headings usually hold. */
-.webhook .tool-card-head h3 {
+/* A description or schedule name is prose, unlike the tool names these card headings usually hold. */
+.webhook .tool-card-head h3,
+.schedule .tool-card-head h3 {
   font-family: inherit;
 }
 /* On narrow screens the delivery log scrolls sideways instead of breaking words. */
@@ -1958,4 +1960,101 @@ td summary {
   stroke-width: 1;
   opacity: 0.5;
   shape-rendering: crispEdges;
+}
+
+/* Schedules and paused runs ---------------------------------------------------- */
+/* A paused run stopped by choice: neutral, outlined, unlike the warning tone of a run that needs help. */
+.state-paused,
+.state-pause_requested {
+  background: var(--soft);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.outcome.paused {
+  background: var(--soft);
+}
+.outcome.paused > svg {
+  color: var(--muted);
+}
+.run-actions {
+  flex-wrap: wrap;
+  padding: 0 20px 18px;
+  margin-top: 0;
+}
+.heading-actions a.refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.schedule-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 0.95rem;
+}
+.schedule-when .muted {
+  font-size: 0.86rem;
+}
+.schedule .hint a {
+  color: var(--accent);
+  font-weight: 560;
+}
+.schedule-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+.schedule-facts div {
+  display: grid;
+  gap: 2px;
+}
+.schedule-facts dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 560;
+}
+.schedule-facts dd {
+  margin: 0;
+}
+.schedule-facts small {
+  color: var(--muted);
+}
+.fire-result {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.fire-result a {
+  color: var(--accent);
+  font-weight: 560;
+}
+.schedule-form .when-group {
+  gap: 10px;
+}
+.schedule-preview {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--soft);
+}
+.schedule-preview p {
+  margin: 0;
+}
+.schedule-preview p + p {
+  margin-top: 4px;
+}
+.schedule-preview code {
+  margin-left: 6px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.schedule-form textarea {
+  min-height: 90px;
+  font-family: ui-monospace, monospace;
 }
